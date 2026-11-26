@@ -1,0 +1,8 @@
+web:
+  dockerfile: Dockerfile
+  port: 8080
+  health: /up
+secrets:
+  - APP_KEY
+# Schema changes must use MIGRATION_DATABASE_URL (migrator), never DATABASE_URL (runtime cannot CREATE).
+migrations: []

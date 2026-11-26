@@ -1,0 +1,80 @@
+import { test, expect } from '@playwright/test'
+
+test.use({
+  launchOptions: {
+    executablePath: process.env.CHROME_PATH,
+  },
+})
+
+test('home loads with styling and a clean console', async ({ page }) => {
+  const consoleErrors: string[] = []
+  const pageErrors: string[] = []
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text())
+    }
+  })
+  page.on('pageerror', (error) => {
+    pageErrors.push(error.message)
+  })
+
+  await page.goto(process.env.APP_URL || 'http://127.0.0.1:8080/')
+
+  const heading = page.locator('h1')
+  await expect(heading).toBeVisible()
+
+  const styleProof = await page.evaluate(() => {
+    const sheets = [...document.styleSheets]
+    let ruleCount = 0
+    for (const sheet of sheets) {
+      try {
+        ruleCount += sheet.cssRules.length
+      } catch {
+        // Cross-origin sheets throw; count them as present but empty.
+      }
+    }
+    const h1 = document.querySelector('h1')
+    const fontSize = h1 ? window.getComputedStyle(h1).fontSize : '0px'
+
+    return { ruleCount, fontSize }
+  })
+
+  expect(styleProof.ruleCount, 'at least one stylesheet should expose CSS rules').toBeGreaterThan(10)
+  expect(styleProof.fontSize).not.toBe('16px')
+  expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([])
+  expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([])
+})
+
+test('the embed restores consent before enabling marked scripts on reload', async ({ page }) => {
+  const publicKey = 'cb_opencore_demo'
+  const fixture = '/embed-browser-fixture'
+
+  // The demo is created by Studio on its first visit.
+  await page.goto('/')
+  await page.route(`**${fixture}`, (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><title>Embed fixture</title>
+      <script src="/embed/${publicKey}.js"></script>
+      <body>
+        <p id="status">Analytics blocked</p>
+        <script type="text/plain" data-cookie-category="analytics">
+          document.getElementById('status').textContent = 'Analytics enabled'
+        </script>
+      </body>`,
+  }))
+
+  await page.goto(fixture)
+  await expect(page.getByText('Analytics blocked')).toBeVisible()
+
+  const consent = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/consent/${publicKey}`) && response.status() === 201,
+  )
+  await page.getByRole('button', { name: 'Accept all', exact: true }).click()
+  await consent
+  await expect(page.getByText('Analytics enabled')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByText('Analytics enabled')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Accept all', exact: true })).toHaveCount(0)
+})

@@ -1,0 +1,12 @@
+.env
+node_modules/
+vendor/
+*.log
+storage/*.key
+dump.sql
+/test-results/
+/playwright-report/
+/bootstrap/cache/
+/storage/
+/database/*.sqlite
+public/build/
