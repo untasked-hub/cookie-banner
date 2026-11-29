@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { CookieSiteData } from '../types/cookiebanner'
 
-defineProps<{
+const props = defineProps<{
   form: CookieSiteData
   canEdit: boolean
   saving: boolean
@@ -11,10 +12,24 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'save'): void
+  (e: 'importConfig', file: File): void
   (e: 'reset'): void
   (e: 'addCategory'): void
   (e: 'removeCategory', idx: number): void
 }>()
+const importFile = ref<HTMLInputElement | null>(null)
+
+function selectImportFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) emit('importConfig', file)
+}
+
+function updateRetention(event: Event) {
+  const input = event.target as HTMLInputElement
+  props.form.consent_log_retention_days = input.value === '' ? null : input.valueAsNumber
+}
 </script>
 
 <template>
@@ -22,6 +37,15 @@ const emit = defineEmits<{
     <ul v-if="Object.keys(errors).length" role="alert" class="list-disc space-y-1 rounded-lg bg-rose-50 px-7 py-3 text-sm text-rose-800">
       <li v-for="(error, field) in errors" :key="field">{{ error }}</li>
     </ul>
+    <div>
+      <label for="config-heading" class="block text-xs font-medium text-slate-700 mb-1">Banner Heading</label>
+      <input
+        id="config-heading" v-model="form.heading"
+        type="text"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        required
+      />
+    </div>
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         <label for="config-name" class="block text-xs font-medium text-slate-700 mb-1">Site Name</label>
@@ -99,15 +123,6 @@ const emit = defineEmits<{
 
     <div class="space-y-3">
       <div>
-        <label for="config-heading" class="block text-xs font-medium text-slate-700 mb-1">Banner Heading</label>
-        <input
-          id="config-heading" v-model="form.heading"
-          type="text"
-          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          required
-        />
-      </div>
-      <div>
         <label for="config-message" class="block text-xs font-medium text-slate-700 mb-1">Banner Message</label>
         <textarea
           id="config-message" v-model="form.message"
@@ -156,6 +171,24 @@ const emit = defineEmits<{
           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
+    </div>
+
+    <div>
+      <label for="config-consent_log_retention_days" class="block text-xs font-medium text-slate-700 mb-1">Consent log retention (days)</label>
+      <input
+        id="config-consent_log_retention_days"
+        :value="form.consent_log_retention_days"
+        type="number"
+        min="1"
+        max="3650"
+        placeholder="Keep forever"
+        aria-describedby="consent-log-retention-help"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        @input="updateRetention"
+      />
+      <p id="consent-log-retention-help" class="mt-1 text-xs text-slate-500">
+        Leave blank to keep forever. How long to keep consent records. Applies to consent events only; banner snapshots linked to kept events are retained.
+      </p>
     </div>
 
     <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 rounded-xl bg-slate-50 border border-slate-200 p-4">
@@ -251,7 +284,24 @@ const emit = defineEmits<{
           Changes publish immediately to your embed script and JSON config.
         </template>
       </p>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <template v-if="canEdit && isAuthenticated">
+          <a
+            :href="`/sites/${form.id}/export-config`"
+            class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Export JSON
+          </a>
+          <input ref="importFile" type="file" accept=".json,application/json" hidden @change="selectImportFile" />
+          <button
+            type="button"
+            :disabled="saving"
+            class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            @click="importFile?.click()"
+          >
+            Import JSON
+          </button>
+        </template>
         <button
           type="button"
           class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"

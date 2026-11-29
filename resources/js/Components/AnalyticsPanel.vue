@@ -1,11 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Activity, BarChart3, Monitor, ShieldCheck, Smartphone, Tablet } from 'lucide-vue-next'
-import type { ConsentAnalyticsData } from '../types/cookiebanner'
+import type { ConsentAnalyticsData, ConsentLogRetentionSummary } from '../types/cookiebanner'
 
 const props = defineProps<{
   analytics: ConsentAnalyticsData
+  retention?: ConsentLogRetentionSummary
+  siteId: number
 }>()
+
+const decisions = [
+  { key: 'accept_all', label: 'Accept all', color: 'bg-emerald-500' },
+  { key: 'custom', label: 'Custom', color: 'bg-sky-500' },
+  { key: 'reject_all', label: 'Reject', color: 'bg-rose-400' },
+  { key: 'withdraw', label: 'Withdraw', color: 'bg-amber-500' },
+  { key: 'other', label: 'GPC / Dismiss', color: 'bg-zinc-400' },
+] as const
+
+const days = computed(() => props.analytics.daily.map(day => ({
+  ...day,
+  segments: decisions.map(decision => ({ ...decision, count: day[decision.key] ?? 0 })),
+})))
 
 const maxDailyTotal = computed(() => {
   const max = Math.max(...(props.analytics.daily || []).map((d) => d.total), 1)
@@ -39,6 +54,21 @@ function formatTime(iso: string | null): string {
 
 <template>
   <div class="space-y-6">
+    <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white p-4">
+      <p v-if="retention" class="text-sm text-zinc-600">
+        {{ retention.total_events.toLocaleString() }} consent events available
+        <template v-if="retention.oldest_event_at"> since {{ new Date(retention.oldest_event_at).toLocaleDateString() }}</template>.
+        Retention: {{ retention.retention_days === null ? 'Keep forever' : `${retention.retention_days} days` }}.
+      </p>
+      <div class="space-y-1">
+        <a
+          :href="`/sites/${siteId}/events/export?format=csv`"
+          class="inline-block rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-50"
+        >Export consent events (CSV)</a>
+        <p class="text-xs text-zinc-500">Up to 5,000 events from the past 90 days.</p>
+      </div>
+    </section>
+
     <!-- KPI Row -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <div class="rounded-xl border border-zinc-200 bg-white p-4">
@@ -79,6 +109,7 @@ function formatTime(iso: string | null): string {
         <p class="mt-0.5 text-[11px] text-zinc-500">{{ analytics.actions.custom || 0 }} granular choices</p>
       </div>
     </div>
+    <p class="text-xs text-zinc-500">Totals and rates for the last {{ analytics.daily.length }} days.</p>
 
     <!-- 14-Day Trend -->
     <div class="rounded-xl border border-zinc-200 bg-white p-5">
@@ -87,31 +118,38 @@ function formatTime(iso: string | null): string {
           <h3 class="text-sm font-semibold text-zinc-900">{{ analytics.daily.length }}-Day Consent Trend</h3>
           <p class="text-xs text-zinc-500">Daily breakdown by decision type</p>
         </div>
-        <div class="flex items-center gap-3 text-[11px] text-zinc-600">
-          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-500"></span>Accept all</span>
-          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-sky-500"></span>Custom</span>
-          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-rose-400"></span>Reject</span>
-          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-zinc-400"></span>GPC / Dismiss</span>
+        <div class="flex flex-wrap items-center gap-3 text-[11px] text-zinc-600">
+          <span v-for="item in decisions" :key="item.key" class="inline-flex items-center gap-1">
+            <span class="h-2.5 w-2.5 rounded-sm" :class="item.color"></span>{{ item.label }}
+          </span>
         </div>
       </div>
 
       <div role="list" aria-label="Daily consent events" class="grid grid-cols-14 gap-1.5 items-end h-36 pt-4">
         <div
-          v-for="day in analytics.daily"
+          v-for="day in days"
           :key="day.date"
           class="flex flex-col items-center h-full justify-end group"
           role="listitem"
-          :aria-label="`${day.label}: ${day.total} events (${day.accept_all} accept, ${day.custom} custom, ${day.reject_all} reject)`"
+          :aria-label="`${day.date}: ${day.total} events, ${day.segments.map(item => item.label + ' ' + item.count).join(', ')}`"
         >
           <div class="w-full max-w-[22px] flex flex-col-reverse rounded-t overflow-hidden bg-zinc-100" :style="{ height: day.total > 0 ? Math.max(12, Math.round((day.total / maxDailyTotal) * 100)) + '%' : '4px' }">
-            <div v-if="day.accept_all" class="bg-emerald-500" :style="{ height: (day.accept_all / day.total) * 100 + '%' }"></div>
-            <div v-if="day.custom" class="bg-sky-500" :style="{ height: (day.custom / day.total) * 100 + '%' }"></div>
-            <div v-if="day.reject_all" class="bg-rose-400" :style="{ height: (day.reject_all / day.total) * 100 + '%' }"></div>
-            <div v-if="day.other" class="bg-zinc-400" :style="{ height: (day.other / day.total) * 100 + '%' }"></div>
+            <div v-for="item in day.segments" :key="item.key" :class="item.color" :style="{ height: (day.total ? item.count / day.total * 100 : 0) + '%' }"></div>
           </div>
           <span class="mt-1.5 text-[10px] text-zinc-400 truncate max-w-full">{{ day.label.split(' ')[1] }}</span>
         </div>
       </div>
+      <details class="workspace-disclosure mt-4">
+        <summary>Daily counts</summary>
+        <div class="overflow-x-auto">
+          <table aria-label="Daily consent counts" class="w-full min-w-[32rem] text-sm tabular-nums">
+            <thead><tr><th>Date</th><th v-for="item in decisions" :key="item.key">{{ item.label }}</th><th>Total</th></tr></thead>
+            <tbody><tr v-for="day in days" :key="day.date">
+              <th scope="row">{{ day.date }}</th><td v-for="item in day.segments" :key="item.key">{{ item.count }}</td><td>{{ day.total }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </details>
     </div>
 
     <!-- Category Opt-in & Devices -->
@@ -153,6 +191,7 @@ function formatTime(iso: string | null): string {
         </div>
         <div class="rounded-lg bg-zinc-50 border border-zinc-200 p-3 text-xs text-zinc-600">
           Auto-honored GPC signals: <strong class="text-zinc-900">{{ analytics.actions.gpc_auto || 0 }}</strong> · Dismissed: <strong class="text-zinc-900">{{ analytics.actions.dismiss || 0 }}</strong>
+          · Withdrawn: <strong class="text-zinc-900">{{ analytics.actions.withdraw || 0 }}</strong>
         </div>
       </div>
     </div>

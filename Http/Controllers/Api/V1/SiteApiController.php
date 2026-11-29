@@ -1,0 +1,188 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\CookieSite;
+use App\Models\User;
+use App\Rules\DomainHost;
+use App\Services\ConsentAnalyticsService;
+use App\Services\SiteOnboardingService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class SiteApiController extends Controller
+{
+    public function __construct(
+        private readonly SiteOnboardingService $onboarding,
+        private readonly ConsentAnalyticsService $analytics,
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $origin = $request->getSchemeAndHttpHost();
+
+        return response()->json([
+            'ok' => true,
+            'sites' => $user->cookieSites()->orderByDesc('id')->get()
+                ->map(fn (CookieSite $site) => $this->summary($site, $origin))
+                ->all(),
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'domain' => ['required', 'string', 'min:3', 'max:255', new DomainHost($this->onboarding)],
+            'name' => ['nullable', 'string', 'min:2', 'max:120'],
+            'compliance_mode' => ['nullable', 'string', Rule::in(CookieSite::COMPLIANCE_MODES)],
+        ]);
+
+        $domain = $this->onboarding->normalizeDomain($validated['domain']);
+
+        /** @var User $user */
+        $user = $request->user();
+        $site = $this->onboarding->createSite($user, [
+            ...$validated,
+            'domain' => $domain,
+        ]);
+
+        $origin = $request->getSchemeAndHttpHost();
+
+        return response()->json([
+            'ok' => true,
+            'site' => $this->summary($site, $origin),
+            'install' => $this->onboarding->installDetails($site, $origin),
+            'next_steps' => $this->onboarding->nextSteps($site, $origin),
+        ], 201);
+    }
+
+    public function show(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+        $origin = $request->getSchemeAndHttpHost();
+
+        return response()->json([
+            'ok' => true,
+            'site' => [
+                ...$this->summary($site, $origin),
+                'config' => $site->toEmbedConfig(),
+            ],
+            'install' => $this->onboarding->installDetails($site, $origin),
+        ]);
+    }
+
+    public function update(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'string', 'min:2', 'max:120'],
+            'domain' => ['sometimes', 'string', 'min:3', 'max:255'],
+            'compliance_mode' => ['sometimes', 'string', Rule::in(CookieSite::COMPLIANCE_MODES)],
+            'position' => ['sometimes', 'string', Rule::in(CookieSite::POSITIONS)],
+            'theme' => ['sometimes', 'string', Rule::in(CookieSite::THEMES)],
+            'accent_color' => ['sometimes', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'heading' => ['sometimes', 'string', 'min:2', 'max:160'],
+            'message' => ['sometimes', 'string', 'min:5', 'max:1000'],
+            'accept_all_label' => ['sometimes', 'string', 'min:1', 'max:64'],
+            'reject_all_label' => ['sometimes', 'string', 'min:1', 'max:64'],
+            'customize_label' => ['sometimes', 'string', 'min:1', 'max:64'],
+            'save_preferences_label' => ['sometimes', 'string', 'min:1', 'max:64'],
+            'privacy_policy_url' => ['sometimes', 'nullable', 'string', 'url:http,https', 'max:255'],
+            'show_reject_all' => ['sometimes', 'boolean'],
+            'show_close_button' => ['sometimes', 'boolean'],
+            'respect_dnt' => ['sometimes', 'boolean'],
+            'respect_gpc' => ['sometimes', 'boolean'],
+            'auto_block_scripts' => ['sometimes', 'boolean'],
+            'consent_expiry_days' => ['sometimes', 'integer', 'min:1', 'max:730'],
+            'categories' => ['sometimes', 'array', 'min:1', 'max:10'],
+            'categories.*.key' => ['required_with:categories', 'string', 'alpha_dash', 'max:32'],
+            'categories.*.name' => ['required_with:categories', 'string', 'min:1', 'max:64'],
+            'categories.*.description' => ['required_with:categories', 'string', 'min:1', 'max:280'],
+            'categories.*.required' => ['required_with:categories', 'boolean'],
+            'categories.*.enabled_by_default' => ['required_with:categories', 'boolean'],
+            'categories.*.cookies' => ['present_with:categories', 'array', 'max:20'],
+        ]);
+
+        if (isset($validated['domain'])) {
+            $validated['domain'] = $this->onboarding->normalizeDomain($validated['domain']);
+        }
+
+        $site->update([
+            ...$validated,
+            'consent_version' => $site->consent_version + 1,
+        ]);
+
+        $origin = $request->getSchemeAndHttpHost();
+
+        return response()->json([
+            'ok' => true,
+            'site' => [
+                ...$this->summary($site->refresh(), $origin),
+                'config' => $site->toEmbedConfig(),
+            ],
+            'install' => $this->onboarding->installDetails($site, $origin),
+            'note' => 'Banner config updated. Visitors are re-prompted because the consent version changed.',
+        ]);
+    }
+
+    public function destroy(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+        $site->delete();
+
+        return response()->json([
+            'ok' => true,
+            'deleted' => $cookieSite,
+        ]);
+    }
+
+    public function analytics(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+        $days = (int) $request->query('days', '14');
+
+        return response()->json([
+            'ok' => true,
+            'public_key' => $site->public_key,
+            'analytics' => $this->analytics->summarize($site, max(1, min(90, $days))),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function summary(CookieSite $site, string $origin): array
+    {
+        return [
+            'public_key' => $site->public_key,
+            'name' => $site->name,
+            'domain' => $site->domain,
+            'compliance_mode' => $site->compliance_mode,
+            'status' => 'live',
+            'script_url' => $origin.'/embed/'.$site->public_key.'.js',
+            'studio_url' => $origin.'/?site='.$site->public_key,
+            'created_at' => $site->created_at?->toIso8601String(),
+        ];
+    }
+
+    private function findOwned(Request $request, string $publicKey): CookieSite
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $site = CookieSite::query()
+            ->where('public_key', $publicKey)
+            ->where('is_demo', false)
+            ->where('user_id', $user->id)
+            ->first();
+
+        abort_if($site === null, 404, 'No site with that public key exists in this workspace.');
+
+        return $site;
+    }
+}

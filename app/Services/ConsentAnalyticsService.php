@@ -16,13 +16,7 @@ class ConsentAnalyticsService
         $events = $site->consentEvents();
         $total = 0;
 
-        $actionCounts = [
-            'accept_all' => 0,
-            'reject_all' => 0,
-            'custom' => 0,
-            'dismiss' => 0,
-            'gpc_auto' => 0,
-        ];
+        $actionCounts = array_fill_keys(ConsentEvent::ACTIONS, 0);
 
         $deviceCounts = [
             'desktop' => 0,
@@ -55,12 +49,13 @@ class ConsentAnalyticsService
                 'accept_all' => 0,
                 'reject_all' => 0,
                 'custom' => 0,
+                'withdraw' => 0,
                 'other' => 0,
                 'total' => 0,
             ];
         }
 
-        foreach ((clone $events)->lazyById() as $event) {
+        foreach ((clone $events)->where('created_at', '>=', $since)->lazyById() as $event) {
             $total++;
             $action = $event->action;
             if (array_key_exists($action, $actionCounts)) {
@@ -82,7 +77,7 @@ class ConsentAnalyticsService
             $dateKey = $event->created_at?->format('Y-m-d');
             if ($dateKey !== null && isset($dailyBuckets[$dateKey])) {
                 $dailyBuckets[$dateKey]['total']++;
-                if (in_array($event->action, ['accept_all', 'reject_all', 'custom'], true)) {
+                if (in_array($event->action, ['accept_all', 'reject_all', 'custom', 'withdraw'], true)) {
                     $dailyBuckets[$dateKey][$event->action]++;
                 } else {
                     $dailyBuckets[$dateKey]['other']++;

@@ -1,6 +1,15 @@
 <?php
 
+use App\Models\CookieSite;
 use App\Services\SiteOnboardingService;
+
+test('install details include a copyable preferences link', function () {
+    $site = CookieSite::factory()->make();
+    $install = app(SiteOnboardingService::class)->installDetails($site, 'https://studio.example.com');
+
+    expect($install['preferences_snippet'])->toContain('href="#cookie-preferences"', 'data-cookiebanner-preferences')
+        ->and($install['preferences_note'])->toContain('preferences panel');
+});
 
 test('normalizeDomain accepts bare hosts, urls, ports and casing', function () {
     $service = app(SiteOnboardingService::class);

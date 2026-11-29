@@ -4,26 +4,40 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreCookieSiteRequest;
 use App\Http\Requests\UpdateCookieSiteRequest;
+use App\Models\BannerSnapshot;
 use App\Models\CookieSite;
+use App\Services\AccessibilityAudit;
+use App\Services\ConsentCopyLinter;
 use App\Services\ConsentAnalyticsService;
+use App\Services\ConsentEventExportService;
+use App\Services\ConsentLogRetentionService;
 use App\Services\CookieBannerDemoSeeder;
+use App\Services\InstallVerifier;
+use App\Services\SelfHostDoctor;
 use App\Services\SiteOnboardingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 class CookieStudioController extends Controller
 {
+    private const CONFIG_SCHEMA_VERSION = 'cookiebanner.config/v1';
+
     public function __construct(
         private readonly CookieBannerDemoSeeder $demoSeeder,
         private readonly ConsentAnalyticsService $analyticsService,
         private readonly SiteOnboardingService $onboarding,
+        private readonly InstallVerifier $installVerifier,
     ) {}
 
-    public function index(Request $request): Response
+    public function index(Request $request, ConsentLogRetentionService $retention): Response
     {
         $demo = $this->demoSeeder->ensureDemoSite();
         $sites = $this->visibleSites($request, $demo);
@@ -48,14 +62,48 @@ class CookieStudioController extends Controller
                 'is_demo' => $site->is_demo,
             ])->values()->all(),
             'activeSite' => $activeSite->toArray(),
+            'retention' => $retention->historySummary($activeSite),
+            'snapshots' => $activeSite->snapshots()->orderByDesc('version')->limit(50)->get()
+                ->map(fn (BannerSnapshot $snapshot) => [
+                    'id' => $snapshot->id,
+                    'version' => $snapshot->version,
+                    'heading' => $snapshot->config['heading'],
+                    'message' => $snapshot->config['message'],
+                    'accent_color' => $snapshot->config['accentColor'],
+                    'theme' => $snapshot->config['theme'],
+                    'compliance_mode' => $snapshot->config['complianceMode'],
+                    'change_note' => $snapshot->change_note,
+                    'created_at' => $snapshot->created_at?->toIso8601String(),
+                    'is_current' => $snapshot->version === $activeSite->consent_version,
+                ]),
             'canEditActive' => $this->ownsSite($request, $activeSite),
             'analytics' => $this->analyticsService->summarize($activeSite),
             // Everything the getting-started checklist needs, so the first screen
             // after signup already contains the finished embed tag.
             'install' => $this->onboarding->installDetails($activeSite, $request->getSchemeAndHttpHost()),
+            'verification' => $activeSite->installVerification(),
             'nextSteps' => $this->onboarding->nextSteps($activeSite, $request->getSchemeAndHttpHost()),
             'apiDocsUrl' => url('/api/v1'),
         ]);
+    }
+
+    public function doctor(SelfHostDoctor $doctor): JsonResponse
+    {
+        return response()->json($doctor->report())->header('Cache-Control', 'no-store');
+    }
+
+    public function runAccessibilityAudit(Request $request, CookieSite $cookieSite): JsonResponse
+    {
+        abort_unless($cookieSite->is_demo || $this->ownsSite($request, $cookieSite), 403, 'Cannot audit this site.');
+
+        return response()->json(AccessibilityAudit::report($cookieSite))->header('Cache-Control', 'no-store');
+    }
+
+    public function runCopyLinter(Request $request, CookieSite $cookieSite): JsonResponse
+    {
+        abort_unless($cookieSite->is_demo || $this->ownsSite($request, $cookieSite), 403, 'Cannot lint this site.');
+
+        return response()->json(ConsentCopyLinter::report($cookieSite))->header('Cache-Control', 'no-store');
     }
 
     public function store(StoreCookieSiteRequest $request): RedirectResponse
@@ -68,7 +116,7 @@ class CookieStudioController extends Controller
         $site = $this->onboarding->createSite($request->user(), $validated, $ownerToken);
 
         return redirect()->route('home', ['site' => $site->public_key])
-            ->with('flash', "{$site->name} is live. Paste the script tag below into your site's <head>.");
+            ->with('flash', "{$site->name} is ready to install. Open the Install checklist for your script tag.");
     }
 
     public function update(UpdateCookieSiteRequest $request, CookieSite $cookieSite): RedirectResponse
@@ -102,6 +150,20 @@ class CookieStudioController extends Controller
             ->with('flash', 'Banner settings saved.');
     }
 
+    public function verify(Request $request, CookieSite $cookieSite): RedirectResponse
+    {
+        if ($cookieSite->is_demo || ! $this->ownsSite($request, $cookieSite)) {
+            abort(403, 'Cannot verify this site.');
+        }
+
+        $verification = $this->installVerifier->verify($cookieSite);
+        $status = str_replace('_', ' ', $verification['install_check_status']);
+        $detail = $verification['install_check_detail'];
+
+        return redirect()->route('home', ['site' => $cookieSite->public_key])
+            ->with('flash', "Verification: {$status} ({$detail})");
+    }
+
     public function destroy(Request $request, CookieSite $cookieSite): RedirectResponse
     {
         if ($cookieSite->is_demo || ! $this->ownsSite($request, $cookieSite)) {
@@ -116,9 +178,7 @@ class CookieStudioController extends Controller
 
     public function export(Request $request, CookieSite $cookieSite): JsonResponse
     {
-        if (! $cookieSite->is_demo && ! $this->ownsSite($request, $cookieSite)) {
-            abort(403, 'Cannot export this site.');
-        }
+        $this->authorizeExport($request, $cookieSite);
 
         return response()->json([
             'schema' => 'cookiebanner/v1',
@@ -131,6 +191,72 @@ class CookieStudioController extends Controller
         ], 200, [
             'Content-Disposition' => 'attachment; filename="cookiebanner-'.$cookieSite->public_key.'.json"',
         ]);
+    }
+
+    public function exportConfig(Request $request, CookieSite $cookieSite): JsonResponse
+    {
+        abort_unless($request->user() && $this->ownsSite($request, $cookieSite), 403, 'Cannot export this site.');
+
+        return response()->json([
+            'schema_version' => self::CONFIG_SCHEMA_VERSION,
+            'exported_at' => now()->toIso8601String(),
+            'config' => $cookieSite->only(UpdateCookieSiteRequest::configFields()),
+        ], 200, [
+            'Content-Disposition' => 'attachment; filename="cookiebanner-config.json"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function importConfig(Request $request, CookieSite $cookieSite): JsonResponse
+    {
+        abort_unless($request->user() && $this->ownsSite($request, $cookieSite), 403, 'Cannot edit this site.');
+
+        $document = $request->json()->all();
+        $rules = UpdateCookieSiteRequest::configRules();
+        $validator = Validator::make($document, [
+            'schema_version' => ['required', 'string', Rule::in([self::CONFIG_SCHEMA_VERSION])],
+            'config' => ['required', 'array'],
+            ...Arr::prependKeysWith($rules, 'config.'),
+        ], [
+            'schema_version.*' => 'The schema_version must be '.self::CONFIG_SCHEMA_VERSION.'.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $config = Arr::only($validator->validated()['config'], UpdateCookieSiteRequest::configFields());
+        $config['domain'] = $this->onboarding->normalizeDomain($config['domain']);
+        $cookieSite->applyBannerConfig($config);
+
+        $request->session()->flash('flash', 'Configuration imported.');
+
+        return response()->json($cookieSite);
+    }
+
+    public function exportSnapshot(Request $request, CookieSite $cookieSite, BannerSnapshot $snapshot): JsonResponse
+    {
+        $this->authorizeExport($request, $cookieSite);
+
+        return response()->json($snapshot->config, 200, [
+            'Content-Disposition' => 'attachment; filename="cookiebanner-'.$cookieSite->public_key.'-v'.$snapshot->version.'.json"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function exportEvents(Request $request, CookieSite $cookieSite, ConsentEventExportService $export): HttpResponse
+    {
+        $this->authorizeExport($request, $cookieSite);
+
+        return $export->export($cookieSite, $request->query(), download: true);
+    }
+
+    private function authorizeExport(Request $request, CookieSite $site): void
+    {
+        abort_if(! $site->is_demo && ! $this->ownsSite($request, $site), 403, 'Cannot export this site.');
     }
 
     private function ensureOwnerToken(Request $request): string

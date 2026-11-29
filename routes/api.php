@@ -31,5 +31,14 @@ Route::middleware('api.token')->group(function (): void {
     Route::get('/sites/{cookieSite}', [SiteApiController::class, 'show'])->name('api.v1.sites.show');
     Route::patch('/sites/{cookieSite}', [SiteApiController::class, 'update'])->name('api.v1.sites.update');
     Route::delete('/sites/{cookieSite}', [SiteApiController::class, 'destroy'])->name('api.v1.sites.destroy');
+    Route::post('/sites/{cookieSite}/verify', [SiteApiController::class, 'verify'])
+        ->middleware('throttle:30,1')
+        ->name('api.v1.sites.verify');
+    Route::get('/sites/{cookieSite}/verification', [SiteApiController::class, 'verification'])->name('api.v1.sites.verification');
     Route::get('/sites/{cookieSite}/analytics', [SiteApiController::class, 'analytics'])->name('api.v1.sites.analytics');
+    Route::get('/sites/{cookieSite}/snapshots', [SiteApiController::class, 'snapshots'])->name('api.v1.sites.snapshots.index');
+    Route::get('/sites/{cookieSite}/snapshots/{snapshot}', [SiteApiController::class, 'snapshot'])
+        ->whereNumber('snapshot')
+        ->name('api.v1.sites.snapshots.show');
+    Route::get('/sites/{cookieSite}/events', [SiteApiController::class, 'events'])->name('api.v1.sites.events');
 });

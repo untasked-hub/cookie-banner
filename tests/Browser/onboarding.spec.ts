@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 
 test.use({
   launchOptions: {
@@ -7,6 +7,12 @@ test.use({
 })
 
 const baseUrl = process.env.APP_URL || 'http://127.0.0.1:8080/'
+
+async function openChecklist(page: Page) {
+  await page.getByRole('button', { name: 'Install', exact: true }).click()
+  const summary = page.getByText('Installation checklist', { exact: true })
+  if (await summary.locator('..').getAttribute('open') === null) await summary.click()
+}
 
 /**
  * First-time use must work before an account exists: the demo site renders the
@@ -18,7 +24,8 @@ test('anonymous visitor can explore the demo and sees the guided checklist', asy
 
   await page.goto(baseUrl)
 
-  await expect(page.getByRole('heading', { name: 'CookieBanner' })).toBeVisible()
+  await openChecklist(page)
+  await expect(page.getByRole('heading', { name: 'CookieBanner Studio' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Get started in three steps' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Create account' }).first()).toBeVisible()
   await expect(page.getByText(/From zero to a working consent banner for demo\.cookiebanner\.dev/)).toBeVisible()
@@ -51,12 +58,14 @@ test('signup with a domain produces a ready-to-install banner', async ({ page })
   await dialog.getByLabel(/site you are building/i).fill('docs.browser-test.dev')
   await dialog.getByRole('button', { name: /create workspace/i }).click()
 
+  await expect(page.getByRole('button', { name: 'Sign Out' })).toBeVisible()
+  await openChecklist(page)
   // The studio should now be showing the freshly created, owned site.
   await expect(page.getByRole('main').getByText('docs.browser-test.dev').first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText(/embed\/cb_.*\.js/).first()).toBeVisible()
 
   // ...and the checklist turns into install instructions for that site.
-  await expect(page.getByRole('heading', { name: /^Install / })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Install Docs' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Get started in three steps' })).toHaveCount(0)
   await page.getByText('Building with an agent?', { exact: false }).click()
   await expect(page.getByRole('link', { name: /API guide/i })).toBeVisible()
@@ -82,6 +91,7 @@ test('signup without a domain continues into adding a site', async ({ page }) =>
   await dialog.getByRole('button', { name: /create workspace/i }).click()
 
   await expect(page.getByRole('button', { name: 'Sign Out' })).toBeVisible({ timeout: 15_000 })
+  await openChecklist(page)
   await expect(page.getByText('Add the site you are building', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Add my site' }).first().click()
@@ -90,14 +100,20 @@ test('signup without a domain continues into adding a site', async ({ page }) =>
   await siteDialog.getByLabel(/^domain/i).fill('shop.browser-test.dev')
   await siteDialog.getByRole('button', { name: /create banner/i }).click()
 
+  await expect(page.getByLabel('Active site').locator('option:checked')).toContainText('shop.browser-test.dev')
+  await openChecklist(page)
   await expect(page.getByRole('main').getByText('shop.browser-test.dev').first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('heading', { name: 'Install Shop' })).toBeVisible()
 
   const selector = page.getByLabel('Active site')
   const siteKey = await selector.inputValue()
   await selector.selectOption({ label: 'OpenCore Docs & SaaS Demo (demo.cookiebanner.dev) — Demo' })
+  await expect(page.getByLabel('Site Name', { exact: true })).toHaveValue('OpenCore Docs & SaaS Demo')
+  await openChecklist(page)
   await expect(page.getByRole('heading', { name: 'Get started in three steps' })).toBeVisible()
   await selector.selectOption(siteKey)
+  await expect(selector).toHaveValue(siteKey)
+  await openChecklist(page)
   await expect(page.getByRole('heading', { name: 'Install Shop' })).toBeVisible()
 
   expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([])

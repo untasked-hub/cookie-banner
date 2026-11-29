@@ -3,9 +3,30 @@
 use App\Models\ConsentEvent;
 use App\Models\CookieSite;
 use App\Services\ConsentAnalyticsService;
+use App\Services\EmbedScriptGenerator;
+use App\Services\SiteOnboardingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
+
+test('the install tag pins the exact bytes served by the embed route', function () {
+    $site = CookieSite::factory()->create();
+    $origin = 'https://studio.example.test';
+    $url = "$origin/embed/{$site->public_key}.js";
+    $generator = app(EmbedScriptGenerator::class);
+    $script = $generator->generate($site, "$origin/api/consent/{$site->public_key}");
+    $hash = base64_encode(hash('sha384', $script, true));
+    $install = app(SiteOnboardingService::class)->installDetails($site, $origin);
+
+    expect($this->get($url)->assertOk()->getContent())->toBe($script)
+        ->and($generator->sriHash($site, $origin.'/'))->toBe($hash)
+        ->and($install['sri_hash'])->toBe($hash)
+        ->and($install['script_tag'])->toBe('<script src="'.$url.'" integrity="sha384-'.$hash.'" crossorigin="anonymous" defer></script>');
+
+    $site->increment('consent_version');
+
+    expect($generator->sriHash($site, $origin))->not->toBe($hash);
+});
 
 test('public embed script serves executable javascript with site config and headers', function () {
     $site = CookieSite::factory()->demo()->create([
@@ -27,7 +48,42 @@ test('public embed script serves executable javascript with site config and head
         ->toContain($site->public_key)
         ->toContain('Privacy Choices')
         ->toContain('globalPrivacyControl')
-        ->toContain('data-cookie-category');
+        ->toContain('data-cookie-category')
+        ->toContain('role="dialog" aria-modal="true"')
+        ->toContain('aria-labelledby="cb-heading" aria-describedby="cb-message"')
+        ->toContain('aria-label="Cookie preferences"')
+        ->toContain("shadow.getElementById('cb-dialog').focus()")
+        ->toContain("if (event.key === 'Escape') {\n      event.preventDefault();\n      commitConsent('dismiss', requiredKeys());")
+        ->toContain("document.addEventListener('keydown', handleBannerKeydown, true)")
+        ->toContain("document.removeEventListener('keydown', handleBannerKeydown, true)")
+        ->toContain("event.key !== 'Tab'")
+        ->toContain('controls.indexOf(shadow.activeElement)')
+        ->toContain('event.shiftKey')
+        ->toContain('previousFocus = document.activeElement')
+        ->toContain("target.isConnected && typeof target.focus === 'function') target.focus()")
+        ->toContain('withdrawConsent: withdrawConsent')
+        ->toContain("document.addEventListener('click'")
+        ->toContain("closest('[data-cookiebanner-preferences]')")
+        ->toContain("window.location.hash === '#cookie-preferences'");
+});
+
+test('public consent records withdrawal as its own action', function () {
+    $site = CookieSite::factory()->create();
+
+    expect(ConsentEvent::ACTIONS)->toContain('withdraw');
+
+    $this->postJson('/api/consent/'.$site->public_key, [
+        'action' => 'withdraw',
+        'accepted_categories' => ['necessary'],
+    ])->assertCreated()->assertJsonPath('accepted_categories', ['necessary']);
+
+    $event = $site->consentEvents()->sole();
+    expect($event->action)->toBe('withdraw')
+        ->and($event->accepted_categories)->toBe(['necessary']);
+
+    $analytics = app(ConsentAnalyticsService::class)->summarize($site);
+    expect($analytics['actions']['withdraw'])->toBe(1)
+        ->and(array_sum(array_column($analytics['daily'], 'withdraw')))->toBe(1);
 });
 
 test('public consent endpoint records events and updates analytics summary', function () {

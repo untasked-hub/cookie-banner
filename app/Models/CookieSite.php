@@ -48,9 +48,15 @@ class CookieSite extends Model
         'respect_gpc',
         'auto_block_scripts',
         'consent_expiry_days',
+        'consent_log_retention_days',
         'categories',
         'is_demo',
         'consent_version',
+        'install_ping_at',
+        'install_check_at',
+        'install_check_status',
+        'install_check_http_status',
+        'install_check_detail',
     ];
 
     /**
@@ -65,15 +71,48 @@ class CookieSite extends Model
             'respect_gpc' => 'boolean',
             'auto_block_scripts' => 'boolean',
             'consent_expiry_days' => 'integer',
+            'consent_log_retention_days' => 'integer',
             'categories' => 'array',
             'is_demo' => 'boolean',
             'consent_version' => 'integer',
+            'install_ping_at' => 'datetime',
+            'install_check_at' => 'datetime',
+            'install_check_http_status' => 'integer',
         ];
+    }
+
+    public function installVerification(): array
+    {
+        return [
+            'install_ping_at' => $this->install_ping_at?->toIso8601String(),
+            'install_check_at' => $this->install_check_at?->toIso8601String(),
+            'install_check_status' => $this->install_check_status,
+            'install_check_http_status' => $this->install_check_http_status,
+            'install_check_detail' => $this->install_check_detail,
+            'install_status' => match (true) {
+                $this->install_ping_at !== null, $this->install_check_status === 'snippet_found' => 'verified',
+                $this->install_check_at === null => 'pending',
+                default => 'check_failed',
+            },
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::created(fn (self $site) => BannerSnapshot::snapshotFor($site->refresh()));
+    }
+
+    public function snapshots(): HasMany
+    {
+        return $this->hasMany(BannerSnapshot::class);
     }
 
     public function applyBannerConfig(array $config): void
     {
-        $this->increment('consent_version', 1, $config);
+        $this->getConnection()->transaction(function () use ($config): void {
+            $this->increment('consent_version', 1, $config);
+            BannerSnapshot::snapshotFor($this->refresh());
+        });
     }
 
     public function user(): BelongsTo

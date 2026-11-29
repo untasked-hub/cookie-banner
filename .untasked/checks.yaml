@@ -1,0 +1,7 @@
+name: test
+commands:
+  - docker compose config --quiet
+  - docker compose run --build --rm test php -d pcov.enabled=1 vendor/bin/pest --coverage --min=80 --coverage-text
+  - npm ci
+  - npm run typecheck
+  - npm run build

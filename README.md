@@ -15,7 +15,7 @@ CookieBanner Studio is an open-source consent banner platform that adds embeddab
 Install PHP 8.4 or later with PDO SQLite, Composer, and Node.js 22. Run these commands from the project root.
 
 ```bash
-mkdir -p bootstrap/cache storage/framework/{cache/data,sessions,views} storage/logs
+mkdir -p bootstrap/cache storage/framework/{cache/data,sessions,views} storage/logs storage/app/public
 composer install
 npm ci
 cp .env.example .env
@@ -28,10 +28,42 @@ Set `DB_CONNECTION=sqlite` in `.env`, then run the following.
 ```bash
 php artisan migrate
 npm run build
-php artisan serve --port=8080
+PHP_CLI_SERVER_WORKERS=4 php artisan serve --port=8080 --no-reload
 ```
 
 Open <http://localhost:8080> to explore the demo or create a workspace, add your site, and copy its embed tag.
+
+Use **Run doctor** in Studio after signing in, or run `php artisan cookiebanner:doctor` from the project root. Add `--json` for a machine-readable report. The Studio check makes an HTTP request to the embed URL, so the PHP development server needs multiple workers when it serves that URL itself.
+
+## Preferences link and withdrawing consent
+
+Copy the preferences link from Studio or from `install.preferences_snippet` in the onboarding API response. Paste it where visitors can find it, such as the footer of any page that loads the embed. The API also returns `install.preferences_note`.
+
+```html
+<a href="#cookie-preferences" data-cookiebanner-preferences>Cookie preferences</a>
+```
+
+Clicking the link opens preferences. Loading a page with the `#cookie-preferences` hash also opens the panel, whether or not a choice is saved. Visitors with a saved choice can select **Withdraw optional consent**. Integrations can call `window.CookieBanner.openPreferences()` and `window.CookieBanner.withdrawConsent()` after the embed loads.
+
+Withdrawal clears the consent cookie, closes the banner, dispatches `cookiebanner:consent`, and sends the `withdraw` action to `POST /api/consent/{publicKey}` with only required categories accepted. Already-loaded optional scripts may require a page reload to stop. The embed treats the visitor as having no saved choice on the next load.
+
+## Banner snapshots
+
+Creating a site and saving its banner settings each capture an immutable copy of the published embed configuration. The **Snapshots** tab shows the active site's latest 50 versions, newest first, and marks the current live version. Use **Export banner config JSON** to download the stored configuration from `GET /sites/{site}/snapshots/{snapshot}/export`. Exports follow the same access rules as the live banner export.
+
+Consent events link to a snapshot by site and `consent_version`. The embed sends the version it rendered, including when a visitor responds after a newer version goes live. Older clients that omit the version use the live version at submission time.
+
+The migration captures only the configuration live at migration time for each existing site. It treats site version 0 as version 1. Legacy events without a matching version have no snapshot recorded. Exports preserve their original `consent_version` and show a null `snapshot_created_at` in JSON or an empty field in CSV.
+
+Workspace tokens can list an owned site's snapshots at `GET /api/v1/sites/{public_key}/snapshots` and retrieve a stored snapshot at `GET /api/v1/sites/{public_key}/snapshots/{snapshot}`. The list is paginated and the detail endpoint takes a snapshot ID.
+
+## Export consent events
+
+Call `GET /api/v1/sites/{public_key}/events` with a workspace bearer token to export events for a site you own. The API returns JSON by default. In the browser, `GET /sites/{id}/events/export` downloads JSON and is available for demo sites and sites you own. Add `?format=csv` to either URL to download CSV.
+
+Each export contains up to 5,000 events, newest first. The `days` filter defaults to 90 and is clamped to 1–365. Optionally filter by `action` (`accept_all`, `reject_all`, `custom`, `dismiss`, `gpc_auto`, or `withdraw`) and integer `consent_version`. Invalid filters fall back to their defaults. JSON uses schema `cookiebanner/v1` and reports the effective values in `metadata.filters`.
+
+Exports include `created_at`, `consent_version`, `action`, `accepted_categories`, `rejected_categories`, `compliance_mode`, `device_type`, `country_code`, `page_path`, and `snapshot_created_at` (ISO 8601). CSV represents category arrays as JSON and prefixes spreadsheet formula characters with an apostrophe. Visitor hashes are excluded from both formats.
 
 ## Testing
 

@@ -53,7 +53,7 @@ class AuthController extends Controller
 
         if ($site !== null) {
             return redirect()->route('home', ['site' => $site->public_key])
-                ->with('flash', "Account created and {$site->name} is live. Paste the script tag below into your site's <head>.");
+                ->with('flash', "Account created and {$site->name} is ready to install. Open the Install checklist for your script tag.");
         }
 
         return redirect()->route('home')

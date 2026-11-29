@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\RegisterAgentRequest;
+use App\Models\ConsentEvent;
 use App\Models\User;
 use App\Services\SiteOnboardingService;
 use Illuminate\Http\JsonResponse;
@@ -38,6 +39,7 @@ class WorkspaceApiController extends Controller
             'quickstart' => [
                 'POST /api/v1/register {"email":"you@example.com","domain":"docs.example.com"} returns a token plus a ready banner and script tag.',
                 'Paste install.script_tag inside the <head> of your site.',
+                'Paste install.preferences_snippet on pages with the embed to let visitors change or withdraw consent. Loading a page with #cookie-preferences also opens the panel.',
                 'Optional: PATCH /api/v1/sites/{public_key} to change copy, colours, position or categories.',
                 'GET /api/v1/sites/{public_key}/analytics for consent counts.',
             ],
@@ -66,6 +68,14 @@ class WorkspaceApiController extends Controller
                 ['method' => 'PATCH', 'path' => '/api/v1/sites/{public_key}', 'auth' => true],
                 ['method' => 'DELETE', 'path' => '/api/v1/sites/{public_key}', 'auth' => true],
                 ['method' => 'GET', 'path' => '/api/v1/sites/{public_key}/analytics', 'auth' => true],
+                ['method' => 'GET', 'path' => '/api/v1/sites/{public_key}/snapshots', 'auth' => true, 'note' => 'Lists published snapshots newest first, 50 per page.'],
+                ['method' => 'GET', 'path' => '/api/v1/sites/{public_key}/snapshots/{snapshot}', 'auth' => true, 'note' => 'Returns the stored banner config for a snapshot ID.'],
+                ['method' => 'GET', 'path' => '/api/v1/sites/{public_key}/events', 'auth' => true, 'query' => [
+                    'format' => 'json (default) or csv (attachment)',
+                    'days' => 'integer, clamped to 1–365, default 90',
+                    'action' => 'optional, '.implode('|', ConsentEvent::ACTIONS),
+                    'consent_version' => 'optional integer',
+                ], 'note' => 'Exports up to 5000 events newest first. Invalid filters fall back to their defaults.'],
             ],
             'public_endpoints' => [
                 ['method' => 'GET', 'path' => '/embed/{public_key}.js', 'note' => 'The banner script you add to your site.'],

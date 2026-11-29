@@ -1,28 +1,24 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Check, CheckCircle2, Copy, Globe, Rocket, Terminal, UserPlus, X } from 'lucide-vue-next'
+import type { InstallDetails } from '../types/cookiebanner'
 
 const props = defineProps<{
   isAuthenticated: boolean
   isDemoSite: boolean
   siteName: string
   domain: string
-  install: {
-    script_url: string
-    script_tag: string
-    consent_endpoint: string
-    studio_url: string
-  }
+  install: InstallDetails
   nextSteps: string[]
   apiDocsUrl: string
 }>()
 
 const emit = defineEmits<{
+  (e: 'dismiss'): void
   (e: 'openRegister'): void
   (e: 'openCreateSite'): void
 }>()
 
-const dismissed = ref(false)
 const copied = ref<string | null>(null)
 
 const siteReady = computed(() => props.isAuthenticated && !props.isDemoSite)
@@ -67,7 +63,6 @@ async function copy(id: string, text: string) {
 
 <template>
   <section
-    v-if="!dismissed"
     class="rounded-2xl border border-emerald-200 bg-white shadow-sm"
     aria-labelledby="getting-started-heading"
   >
@@ -82,7 +77,7 @@ async function copy(id: string, text: string) {
           </h2>
           <p class="text-xs text-slate-600">
             <template v-if="siteReady">
-              Your banner is live for <span class="font-medium text-slate-800">{{ domain }}</span>. Nothing else to configure.
+              Installation checklist for <span class="font-medium text-slate-800">{{ domain }}</span>.
             </template>
             <template v-else>
               From zero to a working consent banner for {{ domain || 'your site' }} — no credit card, no config files.
@@ -90,7 +85,7 @@ async function copy(id: string, text: string) {
           </p>
         </div>
       </div>
-      <button type="button" class="text-slate-400 hover:text-slate-700" title="Dismiss checklist" @click="dismissed = true">
+      <button type="button" class="text-slate-400 hover:text-slate-700" title="Dismiss checklist" @click="emit('dismiss')">
         <X class="h-4 w-4" />
       </button>
     </div>
@@ -139,6 +134,7 @@ async function copy(id: string, text: string) {
         <button
           type="button"
           class="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+          aria-label="Copy embed tag"
           @click="copy('embed', install.script_tag)"
         >
           <Check v-if="copied === 'embed'" class="h-3 w-3 text-emerald-600" />
@@ -148,6 +144,27 @@ async function copy(id: string, text: string) {
       </div>
       <p v-if="copyError" role="alert" class="text-xs text-rose-700">Clipboard unavailable. Select and copy the code manually.</p>
       <pre class="overflow-x-auto rounded-xl bg-slate-950 p-3 text-[11px] font-mono text-emerald-300">{{ install.script_tag }}</pre>
+      <p class="text-xs text-slate-600">{{ install.upgrade_note }}</p>
+
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <p class="text-xs font-semibold text-slate-800">Preferences link</p>
+          <p class="text-xs text-slate-600">Paste anywhere on a page that loads the embed. {{ install.preferences_note }}</p>
+        </div>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+          aria-label="Copy preferences link"
+          @click="copy('preferences', install.preferences_snippet)"
+        >
+          <Check v-if="copied === 'preferences'" class="h-3 w-3 text-emerald-600" />
+          <Copy v-else class="h-3 w-3" />
+          {{ copied === 'preferences' ? 'Copied' : 'Copy' }}
+        </button>
+      </div>
+      <pre class="overflow-x-auto rounded-xl bg-slate-950 p-3 text-[11px] font-mono text-emerald-300">{{ install.preferences_snippet }}</pre>
+
+
 
       <details class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
         <summary class="cursor-pointer text-[11px] font-semibold text-slate-700">

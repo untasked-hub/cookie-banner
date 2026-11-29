@@ -114,6 +114,10 @@ class SiteOnboardingService
         return [
             'script_url' => $origin.'/embed/'.$site->public_key.'.js',
             'script_tag' => $this->scriptGenerator->scriptTag($site, $origin),
+            'sri_hash' => $this->scriptGenerator->sriHash($site, $origin),
+            'upgrade_note' => 'After updating the banner, re-copy this tag because the integrity hash changes with every published config.',
+            'preferences_snippet' => '<a href="#cookie-preferences" data-cookiebanner-preferences>Cookie preferences</a>',
+            'preferences_note' => "Opens the banner's preferences panel so visitors can change or withdraw consent.",
             'consent_endpoint' => $origin.'/api/consent/'.$site->public_key,
             'studio_url' => $origin.'/?site='.$site->public_key,
         ];

@@ -3,6 +3,7 @@
 use App\Http\Middleware\AuthenticateApiToken;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\PreferBrandedHost;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -16,6 +17,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         apiPrefix: 'api/v1',
         health: '/up',
     )
+    ->withSchedule(fn (Schedule $schedule) => $schedule->command('consent-events:purge')->daily()->withoutOverlapping())
     ->withMiddleware(function (Middleware $middleware): void {
         // Fly terminates TLS and forwards plain HTTP with X-Forwarded-Proto.
         // Without this, Ziggy/Inertia emit http:// URLs and browsers block XHR as mixed content.

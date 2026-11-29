@@ -1,0 +1,111 @@
+import { expect, test } from '@playwright/test'
+
+test.use({ launchOptions: { executablePath: process.env.CHROME_PATH } })
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  test(`owner workspace at ${width} × ${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const capture = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      if (process.env.STUDIO_SCREENSHOTS) {
+        await page.screenshot({ path: `${process.env.STUDIO_SCREENSHOTS}/after-${width}-${name}.png` })
+      }
+    }
+    await page.goto('/')
+    await page.keyboard.press('Tab')
+    await expect(page.getByText('Skip to workspace navigation')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Configure', exact: true })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Consent analytics' })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Create account' }).first().click()
+    const signup = page.getByRole('dialog')
+    await signup.getByLabel(/^email/i).fill(`studio.${width}.${Date.now()}@example.com`)
+    await signup.getByLabel(/^password/i).fill('local-test-password')
+    const domain = 'studio.international-preferences-and-consent.example.test'
+    await signup.getByLabel(/site you are building/i).fill(domain)
+    await signup.getByRole('button', { name: /create workspace/i }).click()
+    const selector = page.getByLabel('Active site')
+    await expect(selector.locator('option:checked')).toContainText(domain)
+    await expect(page.getByRole('status')).toContainText('ready to install')
+    const key = await selector.inputValue()
+    await selector.focus()
+    const bounds = (await selector.boundingBox())!
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+    await capture('site')
+    await selector.selectOption('cb_opencore_demo')
+    await expect(page.getByLabel('Domain', { exact: true })).toHaveValue('demo.cookiebanner.dev')
+    await selector.selectOption(key)
+    await expect(page.getByLabel('Domain', { exact: true })).toHaveValue(domain)
+    const heading = page.getByLabel('Banner Heading')
+    const headingY = (await heading.boundingBox())!.y
+    expect(headingY).toBeLessThan(height)
+    console.log(`${width}px: selector right ${bounds.x + bounds.width}, editor heading input y ${headingY}`)
+    await capture('configure')
+    await heading.fill('Your privacy choices')
+    await page.evaluate(() => window.scrollBy(0, 180))
+    const scroll = await page.evaluate(() => scrollY)
+    await page.getByRole('button', { name: 'Preview draft' }).click()
+    const preview = page.getByRole('dialog', { name: 'Draft preview' })
+    await expect(preview.getByRole('heading', { name: 'Your privacy choices' })).toBeVisible()
+    await preview.getByRole('button', { name: /customize/i }).click()
+    await capture('preview')
+    await page.keyboard.press('Escape')
+    await expect(heading).toBeFocused()
+    expect(await page.evaluate(() => scrollY)).toBe(scroll)
+    await page.getByRole('button', { name: 'Save Configuration' }).click()
+    await expect(page.getByText('Banner settings saved.')).toBeVisible()
+    await page.reload()
+    await expect(heading).toHaveValue('Your privacy choices')
+
+    await page.getByRole('button', { name: 'Install', exact: true }).click()
+    await page.getByText('Installation checklist', { exact: true }).click()
+    await page.getByRole('button', { name: 'Copy embed tag' }).click()
+    const snippet = await page.evaluate(() => navigator.clipboard.readText())
+    expect(snippet).toContain('/embed/' + key)
+    await page.getByRole('button', { name: 'Copy preferences link' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('data-cookiebanner-preferences')
+    await page.getByText('Embed and self-host instructions', { exact: true }).click()
+    await page.getByRole('button', { name: 'Copy tag' }).click()
+    await page.getByRole('button', { name: 'Self-Host (MIT Core)' }).click()
+    await expect(page.getByText('Self-Host Quickstart')).toBeVisible()
+    await page.getByText('Diagnostics', { exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Audit saved banner' })).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await capture('install')
+    await page.getByRole('button', { name: 'Dismiss checklist' }).click()
+    const verify = page.getByRole('button', { name: 'Verify now' })
+    await expect(verify).toBeVisible()
+    await Promise.all([page.waitForResponse(r => r.url().endsWith('/verify')), verify.click()])
+    await expect(page.getByText('Waiting for first ping')).toBeVisible()
+
+    const host = await context.newPage()
+    await host.route('**/studio-host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head>' + snippet + '</head><body>Test host</body></html>' }))
+    await Promise.all([host.waitForResponse(r => r.url().endsWith('/ping') && r.status() === 201), host.goto('/studio-host')])
+    await Promise.all([host.waitForResponse(r => r.url().endsWith('/api/consent/' + key) && r.status() === 201), host.getByRole('button', { name: /accept all/i }).click()])
+    await host.close()
+    for (const action of ['gpc_auto', 'dismiss']) {
+      const response = await page.request.post('/api/consent/' + key, { data: { action, accepted_categories: [] } })
+      expect(response.status()).toBe(201)
+    }
+    await page.reload()
+    await expect(page.getByText('Ping received')).toBeVisible()
+    await page.getByRole('button', { name: 'Analytics', exact: true }).click()
+    await capture('analytics')
+    await page.getByText('Daily counts', { exact: true }).click()
+    const rows = page.getByRole('table', { name: 'Daily consent counts' }).locator('tbody tr')
+    const labels = page.getByRole('list', { name: 'Daily consent events' }).getByRole('listitem')
+    const totals = await rows.allTextContents()
+    expect(totals.length).toBe(14)
+    for (let i = 0; i < totals.length; i++) {
+      const expected = i === totals.length - 1 ? [1, 0, 0, 0, 2, 3] : [0, 0, 0, 0, 0, 0]
+      await expect(rows.nth(i).locator('td')).toHaveText(expected.map(String))
+      await expect(labels.nth(i)).toHaveAttribute('aria-label', new RegExp('GPC / Dismiss ' + expected[4] + '$'))
+    }
+    await capture('trend')
+  })
+}

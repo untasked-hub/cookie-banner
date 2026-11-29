@@ -9,6 +9,7 @@ use App\Services\EmbedScriptGenerator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
 
 class PublicConsentController extends Controller
 {
@@ -40,18 +41,46 @@ class PublicConsentController extends Controller
         ]);
     }
 
+    public function ping(Request $request, string $publicKey): JsonResponse
+    {
+        $site = CookieSite::query()->where('public_key', $publicKey)->firstOrFail();
+        $request->validate(['path' => ['nullable', 'string', 'max:255']]);
+
+        $site->update(['install_ping_at' => now()]);
+
+        return response()->json(['ok' => true], 201, [
+            'Access-Control-Allow-Origin' => '*',
+        ]);
+    }
+
     public function store(RecordConsentRequest $request, string $publicKey): JsonResponse
     {
         $site = CookieSite::query()->where('public_key', $publicKey)->firstOrFail();
         $validated = $request->validated();
 
-        $allKeys = collect($site->categories ?? [])
+        // Older clients omit the version. Current embeds report the version they rendered.
+        $version = (int) ($validated['consent_version'] ?? $site->consent_version);
+        $config = $site->toEmbedConfig();
+        if ($version !== $site->consent_version) {
+            $snapshot = $version < $site->consent_version
+                ? $site->snapshots()->where('version', $version)->first()
+                : null;
+            if ($snapshot === null) {
+                throw ValidationException::withMessages([
+                    'consent_version' => 'This banner version is not available for this site.',
+                ]);
+            }
+
+            $config = $snapshot->config;
+        }
+
+        $allKeys = collect($config['categories'])
             ->pluck('key')
             ->filter()
             ->values()
             ->all();
 
-        $requiredKeys = collect($site->categories ?? [])
+        $requiredKeys = collect($config['categories'])
             ->filter(fn (array $cat) => (bool) ($cat['required'] ?? false))
             ->pluck('key')
             ->values()
@@ -72,12 +101,12 @@ class PublicConsentController extends Controller
             'action' => $validated['action'],
             'accepted_categories' => $accepted,
             'rejected_categories' => $rejected,
-            'compliance_mode' => $site->compliance_mode,
+            'compliance_mode' => $config['complianceMode'],
             'device_type' => $validated['device_type'] ?? 'desktop',
             'country_code' => $validated['country_code'] ?? null,
             'page_path' => $validated['page_path'] ?? '/',
             'visitor_hash' => $visitorHash,
-            'consent_version' => $site->consent_version,
+            'consent_version' => $version,
         ]);
 
         $payload = [

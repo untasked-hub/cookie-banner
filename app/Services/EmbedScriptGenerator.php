@@ -13,20 +13,39 @@ class EmbedScriptGenerator
     {
         $url = rtrim($origin, '/').'/embed/'.$site->public_key.'.js';
 
-        return '<script src="'.e($url).'" defer></script>';
+        return '<script src="'.e($url).'" integrity="sha384-'.$this->sriHash($site, $origin).'" crossorigin="anonymous" defer></script>';
+    }
+
+    public function sriHash(CookieSite $site, string $origin): string
+    {
+        $consentEndpoint = rtrim($origin, '/').'/api/consent/'.$site->public_key;
+
+        return base64_encode(hash('sha384', $this->generate($site, $consentEndpoint), true));
     }
 
     public function generate(CookieSite $site, string $consentEndpoint): string
     {
         $configJson = json_encode($site->toEmbedConfig(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
         $endpointJson = json_encode($consentEndpoint, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
+        $pingEndpointJson = json_encode($consentEndpoint.'/ping', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
 
         return <<<JS
 (function () {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   var CONFIG = {$configJson};
   var ENDPOINT = {$endpointJson};
+  var PING_ENDPOINT = {$pingEndpointJson};
   var STORAGE_KEY = 'cb_consent_' + CONFIG.publicKey;
+
+  try {
+    fetch(PING_ENDPOINT, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: window.location.pathname.slice(0, 255) }),
+      keepalive: true
+    }).catch(function () {});
+  } catch (e) {}
 
   function readSavedConsent() {
     try {
@@ -72,6 +91,7 @@ class EmbedScriptGenerator
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
           action: action,
+          consent_version: CONFIG.consentVersion,
           accepted_categories: accepted,
           rejected_categories: rejected,
           device_type: device,
@@ -100,18 +120,46 @@ class EmbedScriptGenerator
 
   if (state) {
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function () { unblockScripts(state.accepted || []); });
+      document.addEventListener('DOMContentLoaded', function () {
+        if (state) unblockScripts(state.accepted || []);
+      });
     } else {
       unblockScripts(state.accepted || []);
     }
   }
 
   var host = null;
-  function closeBanner() {
-    if (host && host.parentNode) {
-      host.parentNode.removeChild(host);
-      host = null;
+  var previousFocus = null;
+  function closeBanner(restoreFocus) {
+    if (!host) return;
+    document.removeEventListener('keydown', handleBannerKeydown, true);
+    host.remove();
+    host = null;
+
+    if (restoreFocus !== false) {
+      var target = previousFocus;
+      previousFocus = null;
+      if (target && target.isConnected && typeof target.focus === 'function') target.focus();
     }
+  }
+
+  function handleBannerKeydown(event) {
+    if (!host || !host.isConnected) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      commitConsent('dismiss', requiredKeys());
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    event.preventDefault();
+    var shadow = host.shadowRoot;
+    var controls = Array.from(shadow.querySelectorAll('button:not(:disabled), a[href], input[type="checkbox"]:not(:disabled)'));
+    var index = controls.indexOf(shadow.activeElement);
+    var next = event.shiftKey
+      ? (index <= 0 ? controls.length - 1 : index - 1)
+      : (index + 1) % controls.length;
+    (controls[next] || shadow.getElementById('cb-dialog')).focus();
   }
 
   function commitConsent(action, accepted) {
@@ -123,6 +171,17 @@ class EmbedScriptGenerator
     sendTelemetry(action, merged);
     closeBanner();
     window.dispatchEvent(new CustomEvent('cookiebanner:consent', { detail: state }));
+  }
+
+  function withdrawConsent() {
+    var accepted = requiredKeys();
+    var detail = { action: 'withdraw', accepted: accepted, updatedAt: new Date().toISOString() };
+    document.cookie = STORAGE_KEY + '=; path=/; max-age=0; SameSite=Lax';
+    state = null;
+    // Already-loaded optional scripts cannot be fully unloaded and may require a page reload.
+    closeBanner();
+    sendTelemetry('withdraw', accepted);
+    window.dispatchEvent(new CustomEvent('cookiebanner:consent', { detail: detail }));
   }
 
   function esc(str) {
@@ -141,7 +200,8 @@ class EmbedScriptGenerator
   }
 
   function renderBanner(showPrefs) {
-    closeBanner();
+    if (!host) previousFocus = document.activeElement;
+    closeBanner(false);
     host = document.createElement('div');
     host.id = 'cookiebanner-root';
     var shadow = host.attachShadow({ mode: 'open' });
@@ -170,19 +230,20 @@ class EmbedScriptGenerator
 
     var policyHref = safeUrl(CONFIG.privacyPolicyUrl);
     shadow.innerHTML = '<style>*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}button{cursor:pointer;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;border:1px solid transparent;}</style>' +
-      '<div style="position:fixed;' + posStyle + 'max-height:calc(100vh - 40px);overflow:auto;z-index:2147483000;background:' + bg + ';color:' + fg + ';border:1px solid ' + border + ';border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.18);">' +
+      '<div id="cb-dialog" role="dialog" aria-modal="true" aria-labelledby="cb-heading" aria-describedby="cb-message" tabindex="-1" style="position:fixed;' + posStyle + 'max-height:calc(100vh - 40px);overflow:auto;z-index:2147483000;background:' + bg + ';color:' + fg + ';border:1px solid ' + border + ';border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.18);">' +
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">' +
-      '<strong style="font-size:15px;">' + esc(CONFIG.heading) + '</strong>' +
+      '<strong id="cb-heading" style="font-size:15px;">' + esc(CONFIG.heading) + '</strong>' +
       (CONFIG.showCloseButton ? '<button type="button" id="cb-close" aria-label="Close" style="background:transparent;color:' + muted + ';padding:2px 6px;">✕</button>' : '') +
       '</div>' +
-      '<p style="margin:8px 0 14px;font-size:13px;line-height:1.5;color:' + muted + ';">' + esc(CONFIG.message) +
+      '<p id="cb-message" style="margin:8px 0 14px;font-size:13px;line-height:1.5;color:' + muted + ';">' + esc(CONFIG.message) +
       (policyHref ? ' <a href="' + policyHref + '" target="_blank" rel="noopener" style="color:' + esc(accent) + ';">Privacy Policy</a>' : '') +
       '</p>' +
-      (showPrefs ? '<div id="cb-prefs" style="margin-bottom:14px;">' + catsHtml + '</div>' : '') +
+      (showPrefs ? '<div id="cb-prefs" role="group" aria-label="Cookie preferences" style="margin-bottom:14px;">' + catsHtml + '</div>' : '') +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;">' +
       (CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-customize" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.customizeLabel) + '</button>' : '') +
       (CONFIG.showRejectAll && CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-reject" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.rejectAllLabel) + '</button>' : '') +
       (showPrefs ? '<button type="button" id="cb-save" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.savePreferencesLabel) + '</button>' : '') +
+      (showPrefs && state ? '<button type="button" id="cb-withdraw" style="background:transparent;color:' + fg + ';border-color:' + border + ';">Withdraw optional consent</button>' : '') +
       '<button type="button" id="cb-accept" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.acceptAllLabel) + '</button>' +
       '</div></div>';
 
@@ -192,6 +253,8 @@ class EmbedScriptGenerator
     if (acceptBtn) acceptBtn.onclick = function () { commitConsent('accept_all', allKeys()); };
     var rejectBtn = shadow.getElementById('cb-reject');
     if (rejectBtn) rejectBtn.onclick = function () { commitConsent('reject_all', requiredKeys()); };
+    var withdrawBtn = shadow.getElementById('cb-withdraw');
+    if (withdrawBtn) withdrawBtn.onclick = withdrawConsent;
     var closeBtn = shadow.getElementById('cb-close');
     if (closeBtn) closeBtn.onclick = function () { commitConsent('dismiss', requiredKeys()); };
     var custBtn = shadow.getElementById('cb-customize');
@@ -205,20 +268,35 @@ class EmbedScriptGenerator
       }
       commitConsent('custom', picked);
     };
+
+    document.addEventListener('keydown', handleBannerKeydown, true);
+    shadow.getElementById('cb-dialog').focus();
   }
 
   window.CookieBanner = {
     openPreferences: function () { renderBanner(true); },
+    withdrawConsent: withdrawConsent,
     getConsent: function () { return state; },
     hasConsent: function (cat) { return !!(state && state.accepted && state.accepted.indexOf(cat) !== -1); }
   };
 
-  if (!state) {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function () { renderBanner(false); });
-    } else {
-      renderBanner(false);
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target instanceof Element && target.closest('[data-cookiebanner-preferences]')) {
+      event.preventDefault();
+      renderBanner(true);
     }
+  });
+
+  function openInitialBanner() {
+    if (window.location.hash === '#cookie-preferences') renderBanner(true);
+    else if (!state && !host) renderBanner(false);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', openInitialBanner);
+  } else {
+    openInitialBanner();
   }
 })();
 JS;

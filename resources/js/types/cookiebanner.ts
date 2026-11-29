@@ -29,6 +29,7 @@ export interface CookieSiteData {
   respect_gpc: boolean
   auto_block_scripts: boolean
   consent_expiry_days: number
+  consent_log_retention_days: number | null
   categories: CookieCategory[]
   is_demo: boolean
   consent_version: number
@@ -41,6 +42,24 @@ export interface SiteSummaryItem {
   domain: string
   compliance_mode: string
   is_demo: boolean
+}
+
+export interface InstallDetails {
+  script_url: string
+  script_tag: string
+  sri_hash: string
+  upgrade_note: string
+  consent_endpoint: string
+  studio_url: string
+  preferences_snippet: string
+  preferences_note: string
+}
+
+export interface ConsentLogRetentionSummary {
+  total_events: number
+  oldest_event_at: string | null
+  events_older_than_window: number
+  retention_days: number | null
 }
 
 export interface ConsentAnalyticsData {
@@ -63,6 +82,7 @@ export interface ConsentAnalyticsData {
     accept_all: number
     reject_all: number
     custom: number
+    withdraw: number
     other: number
     total: number
   }>
@@ -76,4 +96,35 @@ export interface ConsentAnalyticsData {
     page_path: string
     created_at: string | null
   }>
+}
+
+export interface BannerSnapshotData {
+  id: number
+  version: number
+  heading: string
+  message: string
+  accent_color: string
+  theme: string
+  compliance_mode: string
+  change_note: string | null
+  created_at: string | null
+  is_current: boolean
+}
+
+export interface SelfHostDoctorReport {
+  ok: boolean
+  checks: {
+    key: string
+    label: string
+    status: 'pass' | 'warn' | 'fail'
+    detail: string
+  }[]
+}
+
+export interface AccessibilityAuditReport extends SelfHostDoctorReport {
+  checks: (SelfHostDoctorReport['checks'][number] & { fix: string | null })[]
+}
+
+export interface CopyLinterReport extends SelfHostDoctorReport {
+  checks: (SelfHostDoctorReport['checks'][number] & { fix: string | null })[]
 }

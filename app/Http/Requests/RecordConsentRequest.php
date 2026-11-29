@@ -19,6 +19,7 @@ class RecordConsentRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'consent_version' => ['sometimes', 'required', 'integer', 'min:1'],
             'action' => ['required', 'string', Rule::in(ConsentEvent::ACTIONS)],
             'accepted_categories' => ['present', 'array', 'list', 'max:12'],
             'accepted_categories.*' => ['string', 'max:32'],

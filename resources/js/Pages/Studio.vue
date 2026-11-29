@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { Head, router, usePage } from '@inertiajs/vue3'
-import { BarChart3, Code2, Cookie, LogIn, LogOut, Plus, ShieldCheck, SlidersHorizontal, Trash2, UserPlus } from 'lucide-vue-next'
+import { BarChart3, CircleAlert, CircleCheck, CircleX, Code2, Cookie, LogIn, LogOut, Plus, ShieldCheck, SlidersHorizontal, Trash2, UserPlus } from 'lucide-vue-next'
 import BannerPreview from '../Components/BannerPreview.vue'
 import AnalyticsPanel from '../Components/AnalyticsPanel.vue'
 import DeployModelPanel from '../Components/DeployModelPanel.vue'
 import ConfigEditorPanel from '../Components/ConfigEditorPanel.vue'
 import GettingStartedPanel from '../Components/GettingStartedPanel.vue'
+import SnapshotsPanel from '../Components/SnapshotsPanel.vue'
 import StudioModals from '../Components/StudioModals.vue'
-import type { ConsentAnalyticsData, CookieSiteData, SiteSummaryItem } from '../types/cookiebanner'
+import type { AccessibilityAuditReport, BannerSnapshotData, ConsentAnalyticsData, ConsentLogRetentionSummary, CookieSiteData, CopyLinterReport, InstallDetails, SelfHostDoctorReport, SiteSummaryItem } from '../types/cookiebanner'
 
 const props = defineProps<{
   appName: string
@@ -16,11 +17,16 @@ const props = defineProps<{
   activeSite: CookieSiteData
   canEditActive: boolean
   analytics: ConsentAnalyticsData
-  install: {
-    script_url: string
-    script_tag: string
-    consent_endpoint: string
-    studio_url: string
+  retention: ConsentLogRetentionSummary
+  snapshots: BannerSnapshotData[]
+  install: InstallDetails
+  verification: {
+    install_status: 'verified' | 'pending' | 'check_failed'
+    install_ping_at: string | null
+    install_check_at: string | null
+    install_check_status: 'snippet_found' | 'snippet_missing' | 'stale_snippet' | 'config_mismatch' | 'embed_unreachable' | 'unreachable' | 'error' | null
+    install_check_http_status: number | null
+    install_check_detail: string | null
   }
   nextSteps: string[]
   apiDocsUrl: string
@@ -34,11 +40,145 @@ const page = usePage<{
 const user = computed(() => page.props.auth?.user ?? null)
 const flashStatus = computed(() => page.props.flash ?? null)
 
-const activeTab = ref<'configure' | 'analytics' | 'deploy'>('configure')
+const panels = [
+  { key: 'configure', label: 'Configure', title: 'Configure banner', icon: SlidersHorizontal },
+  { key: 'analytics', label: 'Analytics', title: 'Consent analytics', icon: BarChart3 },
+  { key: 'deploy', label: 'Install', title: 'Installation', icon: Code2 },
+  { key: 'snapshots', label: 'Snapshots', title: 'Snapshots', icon: null },
+] as const
+const activeTab = ref<typeof panels[number]['key']>('configure')
+const previewDialog = ref<HTMLDialogElement | null>(null)
+let lastField: HTMLElement | null = null
+let returnTarget: HTMLElement | null = null
+let returnScroll = 0
+
+function rememberField(event: FocusEvent) {
+  if (event.target instanceof HTMLElement && event.target.matches('input, textarea, select')) lastField = event.target
+}
+
+function openPreview(event: MouseEvent) {
+  returnTarget = lastField?.isConnected ? lastField : event.currentTarget as HTMLElement
+  returnScroll = window.scrollY
+  previewDialog.value?.showModal()
+}
+
+function returnToEditor() {
+  returnTarget?.focus({ preventScroll: true })
+  window.scrollTo(0, returnScroll)
+}
+
 const showAuth = ref(false)
 const authMode = ref<'login' | 'register'>('register')
 const showCreateSite = ref(false)
 const saving = ref(false)
+const dismissedSite = ref<number | null>(null)
+const verifying = ref(false)
+const doctorReport = ref<SelfHostDoctorReport | null>(null)
+const runningDoctor = ref(false)
+const doctorError = ref(false)
+const auditReport = ref<AccessibilityAuditReport | null>(null)
+const runningAudit = ref(false)
+const auditError = ref(false)
+const overallAuditStatus = computed(() => {
+  if (!auditReport.value?.ok) return 'fail'
+  return auditReport.value.checks.some((check) => check.status === 'warn') ? 'warn' : 'pass'
+})
+const copyLinterReport = ref<CopyLinterReport | null>(null)
+const runningCopyLinter = ref(false)
+const copyLinterError = ref(false)
+const reportStatus = {
+  pass: { label: 'Pass', icon: CircleCheck, classes: 'bg-emerald-100 text-emerald-800' },
+  warn: { label: 'Warn', icon: CircleAlert, classes: 'bg-amber-100 text-amber-900' },
+  fail: { label: 'Fail', icon: CircleX, classes: 'bg-rose-100 text-rose-800' },
+}
+const checkStatusLabel = {
+  snippet_found: 'Snippet found',
+  snippet_missing: 'Snippet missing',
+  stale_snippet: 'Outdated embed snippet',
+  config_mismatch: 'Configuration mismatch',
+  embed_unreachable: 'Embed unreachable',
+  unreachable: 'Site unreachable',
+  error: 'Error',
+}
+
+function formatInstallTime(value: string | null) {
+  return value ? new Date(value).toLocaleString() : 'Never'
+}
+
+function verifyInstall() {
+  verifying.value = true
+  router.post(`/sites/${props.activeSite.id}/verify`, {}, {
+    preserveScroll: true,
+    only: ['verification', 'flash'],
+    onFinish: () => { verifying.value = false },
+  })
+}
+async function runDoctor() {
+  runningDoctor.value = true
+  doctorReport.value = null
+  doctorError.value = false
+
+  try {
+    const response = await fetch('/doctor', { headers: { Accept: 'application/json' } })
+    if (!response.ok) throw new Error('Doctor request failed')
+    doctorReport.value = await response.json()
+  } catch {
+    doctorError.value = true
+  } finally {
+    runningDoctor.value = false
+  }
+}
+
+async function runAccessibilityAudit() {
+  const site = props.activeSite
+  runningAudit.value = true
+  auditReport.value = null
+  auditError.value = false
+
+  try {
+    const xsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='))
+    const response = await fetch(`/sites/${site.id}/accessibility-audit`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        ...(xsrf ? { 'X-XSRF-TOKEN': decodeURIComponent(xsrf.slice('XSRF-TOKEN='.length)) } : {}),
+      },
+    })
+    if (!response.ok) throw new Error('Accessibility audit request failed')
+    const report: AccessibilityAuditReport = await response.json()
+    if (props.activeSite === site) auditReport.value = report
+  } catch {
+    if (props.activeSite === site) auditError.value = true
+  } finally {
+    runningAudit.value = false
+  }
+}
+
+async function runCopyLinter() {
+  const site = props.activeSite
+  runningCopyLinter.value = true
+  copyLinterReport.value = null
+  copyLinterError.value = false
+
+  try {
+    const xsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='))
+    const response = await fetch(`/sites/${site.id}/copy-linter`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        ...(xsrf ? { 'X-XSRF-TOKEN': decodeURIComponent(xsrf.slice('XSRF-TOKEN='.length)) } : {}),
+      },
+    })
+    if (!response.ok) throw new Error('Copy linter request failed')
+    const report: CopyLinterReport = await response.json()
+    if (props.activeSite === site) copyLinterReport.value = report
+  } catch {
+    if (props.activeSite === site) copyLinterError.value = true
+  } finally {
+    runningCopyLinter.value = false
+  }
+}
+
 const errors = ref<Record<string, string>>({})
 const recording = ref(false)
 const lastRecordedMessage = ref<string | null>(null)
@@ -52,6 +192,10 @@ const form = reactive<CookieSiteData>(cloneSite(props.activeSite))
 watch(
   () => props.activeSite,
   (next) => {
+    auditReport.value = null
+    auditError.value = false
+    copyLinterReport.value = null
+    copyLinterError.value = false
     Object.assign(form, cloneSite(next))
     errors.value = {}
     lastRecordedMessage.value = null
@@ -119,6 +263,7 @@ function saveConfig() {
     respect_gpc: form.respect_gpc,
     auto_block_scripts: form.auto_block_scripts,
     consent_expiry_days: form.consent_expiry_days,
+    consent_log_retention_days: form.consent_log_retention_days,
     categories: form.categories.map((category) => ({ ...category })),
   }
 
@@ -133,6 +278,53 @@ function saveConfig() {
   }
 
   router.put(`/sites/${form.id}`, payload, opts)
+}
+
+async function importConfig(file: File) {
+  const { id } = props.activeSite
+  saving.value = true
+  errors.value = {}
+
+  try {
+    const body = await file.text()
+    JSON.parse(body)
+    const xsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='))
+    const response = await fetch(`/sites/${id}/import-config`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(xsrf ? { 'X-XSRF-TOKEN': decodeURIComponent(xsrf.slice('XSRF-TOKEN='.length)) } : {}),
+      },
+      body,
+    })
+
+    if (!response.ok) {
+      const failure = await response.json()
+      if (props.activeSite.id === id) {
+        errors.value = failure.errors
+          ? Object.fromEntries(Object.entries(failure.errors).map(([field, messages]) => [
+            field, (messages as string[])[0],
+          ]))
+          : { import: failure.message ?? 'Could not import configuration. Try again.' }
+      }
+      return
+    }
+
+    if (props.activeSite.id === id) {
+      await new Promise<void>((resolve) => router.reload({ onFinish: () => resolve() }))
+    }
+  } catch (error) {
+    if (props.activeSite.id === id) {
+      errors.value = {
+        import: error instanceof SyntaxError
+          ? 'Choose a valid JSON configuration file.'
+          : 'Could not import configuration. Try again.',
+      }
+    }
+  } finally {
+    saving.value = false
+  }
 }
 
 function deleteActiveSite() {
@@ -164,7 +356,7 @@ async function handleSimulateConsent(
     })
     if (!res.ok) throw new Error('Consent request failed')
     lastRecordedMessage.value = `Recorded "${action.replaceAll('_', ' ')}" event — analytics updated.`
-    router.reload({ only: ['analytics'] })
+    router.reload({ only: ['analytics', 'retention'] })
   } catch {
     lastRecordedMessage.value = 'Could not record preview consent. Try again.'
   } finally {
@@ -176,29 +368,22 @@ async function handleSimulateConsent(
 <template>
   <Head :title="`${appName} — Open-Core Cookie Consent & Analytics`" />
 
-  <div class="min-h-screen bg-slate-50 text-slate-900">
-    <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+  <div class="studio min-h-screen bg-slate-50 text-slate-900">
+    <a class="skip-link" href="#workspace-navigation">Skip to workspace navigation</a>
+    <header class="relative border-b border-emerald-950 bg-emerald-950 text-white">
       <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div class="flex items-center gap-3">
           <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
             <Cookie class="h-5 w-5" />
           </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-lg font-bold tracking-tight text-slate-900">{{ appName }}</h1>
-              <span class="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                MIT Open Core + SaaS
-              </span>
-            </div>
-            <p class="text-xs text-slate-500">Configurable cookie consent banners, script blocking & privacy-first analytics</p>
-          </div>
+          <h1 class="text-xl font-bold tracking-tight">{{ appName }} <span class="font-normal text-emerald-200">Studio</span></h1>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="site-actions flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <select
             :value="activeSite.public_key"
             aria-label="Active site"
-            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+            class="min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
             @change="selectSite(($event.target as HTMLSelectElement).value)"
           >
             <option v-for="s in sites" :key="s.id" :value="s.public_key">
@@ -226,7 +411,7 @@ async function handleSimulateConsent(
           </button>
 
           <template v-if="user">
-            <span class="hidden sm:inline text-xs font-medium text-slate-600 px-1">{{ user.name }}</span>
+            <span class="hidden sm:inline text-xs font-medium text-emerald-100 px-1">{{ user.name }}</span>
             <button
               type="button"
               class="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -256,18 +441,46 @@ async function handleSimulateConsent(
     </header>
 
     <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
-      <GettingStartedPanel
-        :is-authenticated="Boolean(user)"
-        :is-demo-site="activeSite.is_demo"
-        :site-name="activeSite.name"
-        :domain="activeSite.domain"
-        :install="install"
-        :next-steps="nextSteps"
-        :api-docs-url="apiDocsUrl"
-        @open-register="openAuth('register')"
-        @open-create-site="showCreateSite = true"
-      />
+      <nav id="workspace-navigation" tabindex="-1" aria-label="Workspace" class="grid grid-cols-2 gap-1 rounded-xl border p-1 sm:grid-cols-4">
+        <button
+          v-for="panel in panels"
+          :key="panel.key"
+          type="button"
+          class="inline-flex items-center justify-center gap-2 rounded-lg px-3 font-semibold text-slate-700 hover:bg-white"
+          :aria-pressed="activeTab === panel.key"
+          @click="activeTab = panel.key"
+        >
+          <component :is="panel.icon" v-if="panel.icon" class="h-4 w-4" />{{ panel.label }}
+        </button>
+      </nav>
 
+      <section v-if="!activeSite.is_demo" aria-label="Install status" class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="font-semibold text-slate-900">Install status</h2>
+          <span
+            class="rounded-full px-2 py-1 font-medium"
+            :class="verification.install_ping_at ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'"
+          >
+            {{ verification.install_ping_at ? 'Ping received' : 'Waiting for first ping' }}
+          </span>
+          <span>{{ verification.install_check_status ? checkStatusLabel[verification.install_check_status] : 'Snippet unchecked' }}</span>
+          <button
+            v-if="canEditActive"
+            type="button"
+            class="ml-auto rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+            :disabled="verifying"
+            @click="verifyInstall"
+          >
+            {{ verifying ? 'Verifying…' : 'Verify now' }}
+          </button>
+        </div>
+        <details class="mt-2">
+          <summary>Verification details</summary>
+          <p>Most recent ping: {{ formatInstallTime(verification.install_ping_at) }}</p>
+          <p>Last check: {{ formatInstallTime(verification.install_check_at) }}</p>
+          <p v-if="verification.install_check_detail" class="break-words">{{ verification.install_check_detail }}</p>
+        </details>
+      </section>
       <div
         v-if="flashStatus"
         role="status"
@@ -278,45 +491,14 @@ async function handleSimulateConsent(
       </div>
 
       <div class="grid gap-6 lg:grid-cols-12 items-start">
-        <div class="min-w-0 space-y-4 lg:col-span-7">
-          <div class="grid gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm sm:grid-cols-3">
-            <button
-              type="button"
-              :class="[
-                'flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                activeTab === 'configure' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100',
-              ]"
-              @click="activeTab = 'configure'"
-              :aria-pressed="activeTab === 'configure'"
-            >
-              <SlidersHorizontal class="h-3.5 w-3.5" /> Configure Banner
-            </button>
-            <button
-              type="button"
-              :class="[
-                'flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                activeTab === 'analytics' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100',
-              ]"
-              @click="activeTab = 'analytics'"
-              :aria-pressed="activeTab === 'analytics'"
-            >
-              <BarChart3 class="h-3.5 w-3.5" /> Consent Analytics ({{ analytics.total_events }})
-            </button>
-            <button
-              type="button"
-              :class="[
-                'flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                activeTab === 'deploy' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100',
-              ]"
-              @click="activeTab = 'deploy'"
-              :aria-pressed="activeTab === 'deploy'"
-            >
-              <Code2 class="h-3.5 w-3.5" /> SaaS Embed & Self-Host
-            </button>
-          </div>
-
+        <div class="min-w-0 space-y-4" :class="activeTab === 'configure' ? 'lg:col-span-7' : 'lg:col-span-12'">
           <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="panel-heading">
+              <h2>{{ panels.find(panel => panel.key === activeTab)?.title }}</h2>
+              <button v-if="activeTab === 'configure'" type="button" @click="openPreview">Preview draft</button>
+            </div>
             <ConfigEditorPanel
+              @focusin="rememberField"
               v-if="activeTab === 'configure'"
               :form="form"
               :can-edit="canEditActive"
@@ -324,16 +506,142 @@ async function handleSimulateConsent(
               :is-authenticated="Boolean(user)"
               :errors="errors"
               @save="saveConfig"
+              @import-config="importConfig"
               @reset="resetForm"
               @add-category="addCategory"
               @remove-category="removeCategory"
             />
-            <AnalyticsPanel v-else-if="activeTab === 'analytics'" :analytics="analytics" />
-            <DeployModelPanel v-else :site="form" />
+            <AnalyticsPanel
+              v-else-if="activeTab === 'analytics'"
+              :analytics="analytics"
+              :retention="retention"
+              :site-id="activeSite.id"
+            />
+            <SnapshotsPanel v-else-if="activeTab === 'snapshots'" :site-id="activeSite.id" :snapshots="snapshots" />
+            <div v-else class="space-y-4">
+              <details v-if="dismissedSite !== activeSite.id" class="workspace-disclosure"><summary>Installation checklist</summary>
+                <GettingStartedPanel
+                  :is-authenticated="Boolean(user)"
+                  :is-demo-site="activeSite.is_demo"
+                  :site-name="activeSite.name"
+                  :domain="activeSite.domain"
+                  :install="install"
+                  :next-steps="nextSteps"
+                  @dismiss="dismissedSite = activeSite.id"
+                  :api-docs-url="apiDocsUrl"
+                  @open-register="openAuth('register')"
+                  @open-create-site="showCreateSite = true"
+                />
+              </details>
+              <details class="workspace-disclosure"><summary>Embed and self-host instructions</summary>
+                <DeployModelPanel :site="form" />
+              </details>
+              <details v-if="user" class="workspace-disclosure"><summary>Diagnostics</summary>
+                <section aria-labelledby="accessibility-audit-heading" class="space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 id="accessibility-audit-heading" class="font-semibold text-slate-900">Accessibility audit</h2>
+                    <button
+                      type="button"
+                      class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                      :disabled="runningAudit"
+                      @click="runAccessibilityAudit"
+                    >
+                      {{ runningAudit ? 'Running…' : 'Audit saved banner' }}
+                    </button>
+                  </div>
+                  <p v-if="auditError" role="alert" class="text-rose-800">Could not load the accessibility audit. Try again.</p>
+                  <div v-if="auditReport" class="space-y-2">
+                    <p role="status" class="inline-flex rounded-full px-2 py-0.5 text-xs font-semibold" :class="reportStatus[overallAuditStatus].classes">
+                      Overall: {{ reportStatus[overallAuditStatus].label }}
+                    </p>
+                    <ul class="divide-y divide-slate-200">
+                      <li v-for="check in auditReport.checks" :key="check.key" class="space-y-1 py-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-medium text-slate-900">{{ check.label }}</span>
+                          <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" :class="reportStatus[check.status].classes">
+                            <component :is="reportStatus[check.status].icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                            {{ reportStatus[check.status].label }}
+                          </span>
+                        </div>
+                        <p class="break-words">{{ check.detail }}</p>
+                        <p v-if="check.fix" class="break-words"><span class="font-medium">Fix</span> {{ check.fix }}</p>
+                      </li>
+                    </ul>
+                  </div>
+                </section>
+
+                <section aria-labelledby="copy-linter-heading" class="space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 id="copy-linter-heading" class="font-semibold text-slate-900">Consent copy clarity linter</h2>
+                    <button
+                      type="button"
+                      class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                      :disabled="runningCopyLinter"
+                      @click="runCopyLinter"
+                    >
+                      {{ runningCopyLinter ? 'Running…' : 'Run linter' }}
+                    </button>
+                  </div>
+                  <p>Check your saved banner for unclear wording and labels visitors may find hard to understand.</p>
+                  <p v-if="copyLinterError" role="alert" class="text-rose-800">Could not load the consent copy linter. Try again.</p>
+                  <div v-if="copyLinterReport" class="space-y-2">
+                    <p role="status" class="inline-flex rounded-full px-2 py-0.5 text-xs font-semibold" :class="reportStatus[copyLinterReport.ok ? 'pass' : 'fail'].classes">
+                      Overall: {{ copyLinterReport.ok ? 'OK' : 'Needs attention' }}
+                    </p>
+                    <ul class="divide-y divide-slate-200">
+                      <li v-for="check in copyLinterReport.checks" :key="check.key" class="space-y-1 py-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-medium text-slate-900">{{ check.label }}</span>
+                          <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" :class="reportStatus[check.status].classes">
+                            <component :is="reportStatus[check.status].icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                            {{ reportStatus[check.status].label }}
+                          </span>
+                        </div>
+                        <p class="break-words">{{ check.detail }}</p>
+                        <p v-if="check.fix" class="break-words"><span class="font-medium">Fix</span> {{ check.fix }}</p>
+                      </li>
+                    </ul>
+                  </div>
+                </section>
+
+                <section aria-labelledby="doctor-heading" class="space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 id="doctor-heading" class="font-semibold text-slate-900">Self-host doctor</h2>
+                    <button
+                      type="button"
+                      class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                      :disabled="runningDoctor"
+                      @click="runDoctor"
+                    >
+                      {{ runningDoctor ? 'Running…' : 'Run doctor' }}
+                    </button>
+                  </div>
+                  <p v-if="doctorError" role="alert" class="text-rose-800">Could not load the doctor report. Try again.</p>
+                  <div v-if="doctorReport" class="space-y-2">
+                    <p role="status" class="font-semibold" :class="doctorReport.ok ? 'text-emerald-800' : 'text-rose-800'">
+                      {{ doctorReport.ok ? 'Overall: Pass' : 'Overall: Fail' }}
+                    </p>
+                    <ul class="divide-y divide-slate-200">
+                      <li v-for="check in doctorReport.checks" :key="check.key" class="space-y-1 py-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-medium text-slate-900">{{ check.label }}</span>
+                          <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" :class="reportStatus[check.status].classes">
+                            <component :is="reportStatus[check.status].icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                            {{ reportStatus[check.status].label }}
+                          </span>
+                        </div>
+                        <p class="break-words">{{ check.detail }}</p>
+                      </li>
+                    </ul>
+                  </div>
+                </section>
+
+              </details>
+            </div>
           </div>
         </div>
 
-        <div class="min-w-0 lg:col-span-5 lg:sticky lg:top-20">
+        <div v-if="activeTab === 'configure'" class="hidden min-w-0 lg:block lg:col-span-5 lg:sticky lg:top-20">
           <BannerPreview
             :config="form"
             :recording="recording"
@@ -343,6 +651,16 @@ async function handleSimulateConsent(
         </div>
       </div>
     </main>
+
+    <dialog class="draft-preview" ref="previewDialog" aria-label="Draft preview" @close="returnToEditor">
+      <button autofocus type="button" class="mb-3" @click="previewDialog?.close()">Close preview</button>
+      <BannerPreview
+        :config="form"
+        :recording="recording"
+        :last-recorded-message="lastRecordedMessage"
+        @simulate-consent="handleSimulateConsent"
+      />
+    </dialog>
 
     <StudioModals
       :show-auth="showAuth"

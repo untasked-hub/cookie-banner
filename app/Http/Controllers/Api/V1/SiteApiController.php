@@ -7,16 +7,20 @@ use App\Models\CookieSite;
 use App\Models\User;
 use App\Rules\DomainHost;
 use App\Services\ConsentAnalyticsService;
+use App\Services\ConsentEventExportService;
+use App\Services\InstallVerifier;
 use App\Services\SiteOnboardingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\Response;
 
 class SiteApiController extends Controller
 {
     public function __construct(
         private readonly SiteOnboardingService $onboarding,
         private readonly ConsentAnalyticsService $analytics,
+        private readonly InstallVerifier $installVerifier,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -144,6 +148,28 @@ class SiteApiController extends Controller
         ]);
     }
 
+    public function verify(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+        $verification = $this->installVerifier->verify($site);
+
+        return response()->json([
+            'ok' => true,
+            'site' => $this->summary($site, $request->getSchemeAndHttpHost()),
+            'verification' => $verification,
+        ]);
+    }
+
+    public function verification(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+
+        return response()->json([
+            'ok' => true,
+            'verification' => $site->installVerification(),
+        ]);
+    }
+
     public function analytics(Request $request, string $cookieSite): JsonResponse
     {
         $site = $this->findOwned($request, $cookieSite);
@@ -154,6 +180,29 @@ class SiteApiController extends Controller
             'public_key' => $site->public_key,
             'analytics' => $this->analytics->summarize($site, max(1, min(90, $days))),
         ]);
+    }
+
+    public function snapshots(Request $request, string $cookieSite): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+
+        return response()->json($site->snapshots()->orderByDesc('version')
+            ->paginate(50, ['id', 'version', 'change_note', 'created_at']));
+    }
+
+    public function snapshot(Request $request, string $cookieSite, string $snapshot): JsonResponse
+    {
+        $site = $this->findOwned($request, $cookieSite);
+
+        return response()->json([
+            'ok' => true,
+            'snapshot' => $site->snapshots()->findOrFail($snapshot),
+        ]);
+    }
+
+    public function events(Request $request, string $cookieSite, ConsentEventExportService $export): Response
+    {
+        return $export->export($this->findOwned($request, $cookieSite), $request->query());
     }
 
     /**
@@ -170,6 +219,7 @@ class SiteApiController extends Controller
             'script_url' => $origin.'/embed/'.$site->public_key.'.js',
             'studio_url' => $origin.'/?site='.$site->public_key,
             'created_at' => $site->created_at?->toIso8601String(),
+            ...$site->installVerification(),
         ];
     }
 

@@ -12,7 +12,7 @@ class ConsentEvent extends Model
     /** @use HasFactory<ConsentEventFactory> */
     use HasFactory;
 
-    public const ACTIONS = ['accept_all', 'reject_all', 'custom', 'dismiss', 'gpc_auto'];
+    public const ACTIONS = ['accept_all', 'reject_all', 'custom', 'dismiss', 'gpc_auto', 'withdraw'];
 
     public const DEVICES = ['desktop', 'mobile', 'tablet'];
 
@@ -42,6 +42,15 @@ class ConsentEvent extends Model
             'rejected_categories' => 'array',
             'consent_version' => 'integer',
         ];
+    }
+
+    // An event links to a snapshot by site and consent version.
+    public function snapshot(): ?BannerSnapshot
+    {
+        return BannerSnapshot::query()
+            ->where('cookie_site_id', $this->cookie_site_id)
+            ->where('version', $this->consent_version)
+            ->first();
     }
 
     public function cookieSite(): BelongsTo

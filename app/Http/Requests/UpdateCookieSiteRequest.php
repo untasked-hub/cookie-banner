@@ -20,6 +20,14 @@ class UpdateCookieSiteRequest extends FormRequest
      */
     public function rules(): array
     {
+        return self::configRules();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function configRules(): array
+    {
         return [
             'name' => ['required', 'string', 'min:2', 'max:120'],
             'domain' => ['required', 'string', 'min:3', 'max:255', new DomainHost(app(SiteOnboardingService::class))],
@@ -40,6 +48,7 @@ class UpdateCookieSiteRequest extends FormRequest
             'respect_gpc' => ['required', 'boolean'],
             'auto_block_scripts' => ['required', 'boolean'],
             'consent_expiry_days' => ['required', 'integer', 'min:1', 'max:730'],
+            'consent_log_retention_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'categories' => ['required', 'array', 'list', 'min:1', 'max:10'],
             'categories.*' => ['array:key,name,description,required,enabled_by_default,cookies'],
             'categories.*.key' => ['required', 'string', 'alpha_dash:ascii', 'distinct', 'max:32'],
@@ -50,5 +59,14 @@ class UpdateCookieSiteRequest extends FormRequest
             'categories.*.cookies' => ['present', 'array', 'list', 'max:20'],
             'categories.*.cookies.*' => ['string', 'max:64'],
         ];
+    }
+
+    /** @return list<string> */
+    public static function configFields(): array
+    {
+        return array_values(array_filter(
+            array_keys(self::configRules()),
+            fn (string $field) => ! str_contains($field, '.'),
+        ));
     }
 }
