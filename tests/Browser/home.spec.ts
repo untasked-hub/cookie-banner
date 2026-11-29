@@ -47,6 +47,51 @@ test('home loads with styling and a clean console', async ({ page }) => {
   expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([])
 })
 
+for (const width of [1700, 375]) {
+  test(`the Studio footer paints edge to edge at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    await page.goto('/')
+
+    const footer = page.getByRole('contentinfo')
+    const links = footer.getByRole('navigation', { name: 'Studio resources' }).getByRole('link')
+    await expect(links).toHaveCount(3)
+    const workspace = await page.getByRole('navigation', { name: 'Workspace' }).boundingBox()
+    const [first, second, third] = await Promise.all(
+      (await links.all()).map(link => link.boundingBox()),
+    )
+    expect(first!.x).toBeCloseTo(workspace!.x)
+    for (const link of [first!, second!, third!]) {
+      expect(link.x + link.width).toBeLessThanOrEqual(workspace!.x + workspace!.width)
+    }
+    if (width === 375) {
+      expect(third!.y).toBeGreaterThan(first!.y)
+    } else {
+      expect(third!.y).toBeCloseTo(first!.y)
+    }
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    const screenshot = await footer.screenshot({ scale: 'css' })
+    const paint = await page.evaluate(async (base64) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${base64}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      // Sample a full row in the padding above the links.
+      const pixels = context.getImageData(0, 8, image.width, 1).data
+      const colors = new Set<string>()
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        colors.add(pixels.slice(offset, offset + 4).join(','))
+      }
+      return { width: image.width, colors: [...colors] }
+    }, screenshot.toString('base64'))
+    expect(paint).toEqual({ width, colors: ['229,236,231,255'] })
+  })
+}
+
 test('the footer Quickstart link is keyboard accessible and copies the registration request', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/')
