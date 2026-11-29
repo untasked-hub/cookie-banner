@@ -90,8 +90,8 @@ class SiteOnboardingService
             'heading' => 'We value your privacy',
             'message' => $this->defaultMessage($name, $domain),
             'accept_all_label' => 'Accept all',
-            'reject_all_label' => 'Reject non-essential',
-            'customize_label' => 'Customize',
+            'reject_all_label' => 'Reject optional',
+            'customize_label' => 'Customize preferences',
             'save_preferences_label' => 'Save preferences',
             'privacy_policy_url' => strlen($domain) <= 239 ? 'https://'.$domain.'/privacy' : null,
             'show_reject_all' => true,
@@ -112,10 +112,11 @@ class SiteOnboardingService
     public function installDetails(CookieSite $site, string $origin): array
     {
         return [
-            'script_url' => $origin.'/embed/'.$site->public_key.'.js',
+            'script_url' => $this->scriptGenerator->scriptUrl($site, $origin),
             'script_tag' => $this->scriptGenerator->scriptTag($site, $origin),
+            'pinned_script_tag' => $this->scriptGenerator->scriptTag($site, $origin, pinned: true),
             'sri_hash' => $this->scriptGenerator->sriHash($site, $origin),
-            'upgrade_note' => 'After updating the banner, re-copy this tag because the integrity hash changes with every published config.',
+            'upgrade_note' => 'After each banner publish or embed runtime change, replace the entire pinned tag on every page where it is installed. Its integrity hash must match the current script or the browser will block it.',
             'preferences_snippet' => '<a href="#cookie-preferences" data-cookiebanner-preferences>Cookie preferences</a>',
             'preferences_note' => "Opens the banner's preferences panel so visitors can change or withdraw consent.",
             'consent_endpoint' => $origin.'/api/consent/'.$site->public_key,
@@ -134,7 +135,7 @@ class SiteOnboardingService
             'Paste this tag in the <head> of '.$site->domain.': '.$this->scriptGenerator->scriptTag($site, $origin),
             'Reload the page — the consent banner appears for visitors with no saved choice.',
             'Optional: mark third-party scripts with type="text/plain" data-cookie-category="analytics" so they stay blocked until consent.',
-            'Change copy, colours and categories any time in the studio: '.$origin.'/?site='.$site->public_key,
+            'Publish changes in Studio and the default tag loads them automatically: '.$origin.'/?site='.$site->public_key,
         ];
     }
 }

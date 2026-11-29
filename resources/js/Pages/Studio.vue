@@ -14,6 +14,7 @@ import type { AccessibilityAuditReport, BannerSnapshotData, ConsentAnalyticsData
 
 const props = defineProps<{
   appName: string
+  previewRuntime: string
   sites: SiteSummaryItem[]
   activeSite: CookieSiteData
   canEditActive: boolean
@@ -384,6 +385,14 @@ async function handleSimulateConsent(
           <a href="#agent-quickstart" class="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-emerald-100 underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
             Agent Quickstart
           </a>
+          <button
+            v-if="activeSite.is_demo && !user"
+            type="button"
+            class="rounded-lg bg-white px-4 py-2 text-sm font-bold text-emerald-950 hover:bg-emerald-50"
+            @click="showCreateSite = true"
+          >
+            Set up my site
+          </button>
           <select
             :value="activeSite.public_key"
             aria-label="Active site"
@@ -499,7 +508,7 @@ async function handleSimulateConsent(
           <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div class="panel-heading">
               <h2>{{ panels.find(panel => panel.key === activeTab)?.title }}</h2>
-              <button v-if="activeTab === 'configure'" type="button" @click="openPreview">Preview draft</button>
+              <button v-if="activeTab === 'configure'" type="button" @click="openPreview">{{ activeSite.is_demo ? 'Try banner demo' : 'Preview draft' }}</button>
             </div>
             <ConfigEditorPanel
               @focusin="rememberField"
@@ -538,7 +547,7 @@ async function handleSimulateConsent(
                 />
               </details>
               <details class="workspace-disclosure"><summary>Embed and self-host instructions</summary>
-                <DeployModelPanel :site="form" />
+                <DeployModelPanel :site="form" :install="install" />
               </details>
               <details v-if="user" class="workspace-disclosure"><summary>Diagnostics</summary>
                 <section aria-labelledby="accessibility-audit-heading" class="space-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
@@ -648,6 +657,7 @@ async function handleSimulateConsent(
         <div v-if="activeTab === 'configure'" class="hidden min-w-0 lg:block lg:col-span-5 lg:sticky lg:top-20">
           <BannerPreview
             :config="form"
+            :runtime="previewRuntime"
             :recording="recording"
             :last-recorded-message="lastRecordedMessage"
             @simulate-consent="handleSimulateConsent"
@@ -661,6 +671,9 @@ async function handleSimulateConsent(
       <button autofocus type="button" class="mb-3" @click="previewDialog?.close()">Close preview</button>
       <BannerPreview
         :config="form"
+        :runtime="previewRuntime"
+        close-on-escape
+        @close-preview="previewDialog?.close()"
         :recording="recording"
         :last-recorded-message="lastRecordedMessage"
         @simulate-consent="handleSimulateConsent"

@@ -40,12 +40,13 @@ test('owners can run a check from Studio', function (string $scenario, string $o
     $owner = User::factory()->create();
     $site = CookieSite::factory()->for($owner)->create(['domain' => 'example.com']);
     $origin = 'https://studio.example.test';
-    $embedUrl = "$origin/embed/{$site->public_key}.js";
+    $embedUrl = "$origin/embed/{$site->public_key}.js?v=2";
     $generator = app(EmbedScriptGenerator::class);
     $snippet = match ($scenario) {
         'wrong_integrity' => '<script integrity="sha384-incorrect" src="'.$embedUrl.'"></script>',
         'missing_integrity' => str_replace($embedUrl, '/other.js', $generator->scriptTag($site, $origin))
             .'<script src="'.$embedUrl.'"></script>',
+        'pinned' => $generator->scriptTag($site, $origin, pinned: true),
         'wrong_version', 'wrong_key' => '<script src="'.$embedUrl.'"></script>',
         default => $generator->scriptTag($site, $origin),
     };
@@ -65,7 +66,7 @@ test('owners can run a check from Studio', function (string $scenario, string $o
         },
     ];
     $embedResponse = match ($scenario) {
-        'snippet_found', 'wrong_integrity', 'missing_integrity' => Http::response(
+        'snippet_found', 'pinned', 'wrong_integrity', 'missing_integrity' => Http::response(
             $this->get($embedUrl)->assertOk()->getContent()
         ),
         'wrong_version', 'wrong_key' => Http::response($embedBody),
@@ -96,8 +97,9 @@ test('owners can run a check from Studio', function (string $scenario, string $o
         && $request->hasHeader('User-Agent', 'CookieBanner-InstallCheck/1.0'));
 })->with([
     ['snippet_found', 'snippet_found', 200],
-    ['wrong_integrity', 'stale_snippet', 200, 'Your published snippet is missing or has an outdated integrity hash. Re-copy the embed tag from the studio.'],
-    ['missing_integrity', 'stale_snippet', 200],
+    ['pinned', 'snippet_found', 200],
+    ['wrong_integrity', 'stale_snippet', 200, 'Your pinned snippet has an outdated integrity hash. Replace the tag with the current pinned tag from Studio.'],
+    ['missing_integrity', 'snippet_found', 200],
     ['snippet_missing', 'snippet_missing', 200],
     ['unreachable', 'unreachable', null],
     ['error', 'error', 503],
@@ -129,7 +131,7 @@ test('a bearer token can run and read verification for its own site', function (
     $url = "/api/v1/sites/{$site->public_key}";
     $this->withToken($owner->issueApiToken());
 
-    $embedPath = "/embed/{$site->public_key}.js";
+    $embedPath = "/embed/{$site->public_key}.js?v=2";
     $origin = 'https://studio.example.test';
     $embedUrl = $origin.$embedPath;
     Http::preventStrayRequests()->fake([

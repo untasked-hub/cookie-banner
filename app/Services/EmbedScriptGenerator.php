@@ -6,14 +6,18 @@ use App\Models\CookieSite;
 
 class EmbedScriptGenerator
 {
-    /**
-     * The single line an integrator pastes before </head>.
-     */
-    public function scriptTag(CookieSite $site, string $origin): string
-    {
-        $url = rtrim($origin, '/').'/embed/'.$site->public_key.'.js';
+    public const CURRENT_QUERY = 'v=2';
 
-        return '<script src="'.e($url).'" integrity="sha384-'.$this->sriHash($site, $origin).'" crossorigin="anonymous" defer></script>';
+    public function scriptUrl(CookieSite $site, string $origin): string
+    {
+        return rtrim($origin, '/').'/embed/'.$site->public_key.'.js?'.self::CURRENT_QUERY;
+    }
+
+    public function scriptTag(CookieSite $site, string $origin, bool $pinned = false): string
+    {
+        $integrity = $pinned ? ' integrity="sha384-'.$this->sriHash($site, $origin).'" crossorigin="anonymous"' : '';
+
+        return '<script src="'.e($this->scriptUrl($site, $origin)).'"'.$integrity.' defer></script>';
     }
 
     public function sriHash(CookieSite $site, string $origin): string
@@ -23,11 +27,62 @@ class EmbedScriptGenerator
         return base64_encode(hash('sha384', $this->generate($site, $consentEndpoint), true));
     }
 
-    public function generate(CookieSite $site, string $consentEndpoint): string
+    public function preview(): string
     {
-        $configJson = json_encode($site->toEmbedConfig(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
+        return $this->runtime('window.cookieBannerPreviewConfig', '', false, true);
+    }
+
+    public function generate(CookieSite $site, string $consentEndpoint, bool $legacy = false): string
+    {
+        $config = json_encode($site->toEmbedConfig(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
+
+        return $this->runtime($config, $consentEndpoint, $legacy, false);
+    }
+
+    private function runtime(string $configJson, string $consentEndpoint, bool $legacy, bool $preview): string
+    {
         $endpointJson = json_encode($consentEndpoint, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
         $pingEndpointJson = json_encode($consentEndpoint.'/ping', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR);
+
+        // Keep the unversioned response byte-for-byte compatible with existing SRI tags.
+        $buttonStyles = $legacy
+            ? 'font-size:13px;font-weight:600;border:1px solid transparent;'
+            : implode('', [
+                'font-size:14px;font-weight:600;border:1px solid transparent;',
+                'min-width:0;min-height:40px;line-height:1.35;overflow-wrap:anywhere;}',
+                '#cb-dialog{container-type:inline-size;overflow-wrap:anywhere;}',
+                '.cb-decisions{display:flex;gap:8px;}',
+                '.cb-decisions button{flex:1 1 0;}',
+                '#cb-customize{display:block;margin:0 auto;background:transparent;text-decoration:underline;}',
+                '@container (max-width: 300px){.cb-decisions{flex-direction:column;}.cb-decisions button{flex:auto;width:100%;}',
+            ]);
+        $messageMargin = $legacy ? '14px' : '16px';
+        $dialogWidth = $legacy ? '' : 'width:420px;';
+        $headingRole = $legacy ? '' : ' role="heading" aria-level="2"';
+        $focusWhenActive = $preview ? 'if (document.hasFocus()) ' : '';
+        $skipPing = $preview ? 'if (false) ' : '';
+        $skipStorage = $preview ? 'return null; ' : '';
+        $skipTelemetry = $preview ? 'return; ' : '';
+        $footer = $legacy ? <<<'JS'
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;">' +
+      (CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-customize" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.customizeLabel) + '</button>' : '') +
+      (CONFIG.showRejectAll && CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-reject" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.rejectAllLabel) + '</button>' : '') +
+      (showPrefs ? '<button type="button" id="cb-save" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.savePreferencesLabel) + '</button>' : '') +
+      (showPrefs && state ? '<button type="button" id="cb-withdraw" style="background:transparent;color:' + fg + ';border-color:' + border + ';">Withdraw optional consent</button>' : '') +
+      '<button type="button" id="cb-accept" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.acceptAllLabel) + '</button>' +
+      '</div></div>';
+JS
+            : <<<'JS'
+      '<div class="cb-decisions">' +
+      '<button type="button" id="cb-accept" style="background:transparent;color:' + fg + ';border-color:' + muted + ';">' + esc(CONFIG.acceptAllLabel) + '</button>' +
+      (CONFIG.showRejectAll && CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-reject" style="background:transparent;color:' + fg + ';border-color:' + muted + ';">' + esc(CONFIG.rejectAllLabel) + '</button>' : '') +
+      '</div>' +
+      (CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-customize" aria-expanded="' + showPrefs + '" style="color:' + fg + ';">' + esc(CONFIG.customizeLabel) + '</button>' : '') +
+      (showPrefs ? '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
+      '<button type="button" id="cb-save" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.savePreferencesLabel) + '</button>' +
+      (state ? '<button type="button" id="cb-withdraw" style="background:transparent;color:' + fg + ';border-color:' + border + ';">Withdraw optional consent</button>' : '') +
+      '</div>' : '') + '</div>';
+JS;
 
         return <<<JS
 (function () {
@@ -37,7 +92,7 @@ class EmbedScriptGenerator
   var PING_ENDPOINT = {$pingEndpointJson};
   var STORAGE_KEY = 'cb_consent_' + CONFIG.publicKey;
 
-  try {
+  {$skipPing}try {
     fetch(PING_ENDPOINT, {
       method: 'POST',
       credentials: 'omit',
@@ -47,7 +102,7 @@ class EmbedScriptGenerator
     }).catch(function () {});
   } catch (e) {}
 
-  function readSavedConsent() {
+  function readSavedConsent() {{$skipStorage}
     try {
       var match = document.cookie.match(new RegExp('(?:^|; )' + STORAGE_KEY.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&') + '=([^;]*)'));
       if (match) {
@@ -58,7 +113,7 @@ class EmbedScriptGenerator
     return null;
   }
 
-  function writeSavedConsent(payload) {
+  function writeSavedConsent(payload) {{$skipTelemetry}
     var maxAge = (CONFIG.consentExpiryDays || 180) * 86400;
     document.cookie = STORAGE_KEY + '=' + encodeURIComponent(JSON.stringify(payload)) + '; path=/; max-age=' + maxAge + '; SameSite=Lax';
   }
@@ -80,7 +135,7 @@ class EmbedScriptGenerator
     }
   }
 
-  function sendTelemetry(action, accepted) {
+  function sendTelemetry(action, accepted) {{$skipTelemetry}
     try {
       var all = (CONFIG.categories || []).map(function (c) { return c.key; });
       var rejected = all.filter(function (k) { return accepted.indexOf(k) === -1; });
@@ -176,7 +231,7 @@ class EmbedScriptGenerator
   function withdrawConsent() {
     var accepted = requiredKeys();
     var detail = { action: 'withdraw', accepted: accepted, updatedAt: new Date().toISOString() };
-    document.cookie = STORAGE_KEY + '=; path=/; max-age=0; SameSite=Lax';
+    {$skipPing}document.cookie = STORAGE_KEY + '=; path=/; max-age=0; SameSite=Lax';
     state = null;
     // Already-loaded optional scripts cannot be fully unloaded and may require a page reload.
     closeBanner();
@@ -212,8 +267,8 @@ class EmbedScriptGenerator
     var border = dark ? '#27272a' : '#e2e8f0';
     var accent = /^#[0-9a-f]{6}$/i.test(CONFIG.accentColor) ? CONFIG.accentColor : '#059669';
 
-    var posStyle = 'bottom:20px;right:20px;max-width:min(420px, calc(100vw - 40px));';
-    if (CONFIG.position === 'bottom_left') posStyle = 'bottom:20px;left:20px;max-width:min(420px, calc(100vw - 40px));';
+    var posStyle = 'bottom:20px;right:20px;{$dialogWidth}max-width:min(420px, calc(100vw - 40px));';
+    if (CONFIG.position === 'bottom_left') posStyle = 'bottom:20px;left:20px;{$dialogWidth}max-width:min(420px, calc(100vw - 40px));';
     else if (CONFIG.position === 'bottom_bar') posStyle = 'bottom:0;left:0;right:0;max-width:100%;border-radius:0;';
     else if (CONFIG.position === 'center_modal') posStyle = 'top:50%;left:50%;transform:translate(-50%,-50%);max-width:520px;width:92vw;';
 
@@ -229,23 +284,17 @@ class EmbedScriptGenerator
     }).join('');
 
     var policyHref = safeUrl(CONFIG.privacyPolicyUrl);
-    shadow.innerHTML = '<style>*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}button{cursor:pointer;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;border:1px solid transparent;}</style>' +
+    shadow.innerHTML = '<style>*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}button{cursor:pointer;border-radius:8px;padding:9px 14px;{$buttonStyles}}</style>' +
       '<div id="cb-dialog" role="dialog" aria-modal="true" aria-labelledby="cb-heading" aria-describedby="cb-message" tabindex="-1" style="position:fixed;' + posStyle + 'max-height:calc(100vh - 40px);overflow:auto;z-index:2147483000;background:' + bg + ';color:' + fg + ';border:1px solid ' + border + ';border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.18);">' +
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">' +
-      '<strong id="cb-heading" style="font-size:15px;">' + esc(CONFIG.heading) + '</strong>' +
+      '<strong id="cb-heading"{$headingRole} style="font-size:15px;">' + esc(CONFIG.heading) + '</strong>' +
       (CONFIG.showCloseButton ? '<button type="button" id="cb-close" aria-label="Close" style="background:transparent;color:' + muted + ';padding:2px 6px;">✕</button>' : '') +
       '</div>' +
-      '<p id="cb-message" style="margin:8px 0 14px;font-size:13px;line-height:1.5;color:' + muted + ';">' + esc(CONFIG.message) +
+      '<p id="cb-message" style="margin:8px 0 {$messageMargin};font-size:13px;line-height:1.5;color:' + muted + ';">' + esc(CONFIG.message) +
       (policyHref ? ' <a href="' + policyHref + '" target="_blank" rel="noopener" style="color:' + esc(accent) + ';">Privacy Policy</a>' : '') +
       '</p>' +
       (showPrefs ? '<div id="cb-prefs" role="group" aria-label="Cookie preferences" style="margin-bottom:14px;">' + catsHtml + '</div>' : '') +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;">' +
-      (CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-customize" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.customizeLabel) + '</button>' : '') +
-      (CONFIG.showRejectAll && CONFIG.complianceMode !== 'notice_only' ? '<button type="button" id="cb-reject" style="background:transparent;color:' + fg + ';border-color:' + border + ';">' + esc(CONFIG.rejectAllLabel) + '</button>' : '') +
-      (showPrefs ? '<button type="button" id="cb-save" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.savePreferencesLabel) + '</button>' : '') +
-      (showPrefs && state ? '<button type="button" id="cb-withdraw" style="background:transparent;color:' + fg + ';border-color:' + border + ';">Withdraw optional consent</button>' : '') +
-      '<button type="button" id="cb-accept" style="background:' + esc(accent) + ';color:#fff;">' + esc(CONFIG.acceptAllLabel) + '</button>' +
-      '</div></div>';
+{$footer}
 
     document.body.appendChild(host);
 
@@ -270,7 +319,7 @@ class EmbedScriptGenerator
     };
 
     document.addEventListener('keydown', handleBannerKeydown, true);
-    shadow.getElementById('cb-dialog').focus();
+    {$focusWhenActive}shadow.getElementById('cb-dialog').focus();
   }
 
   window.CookieBanner = {

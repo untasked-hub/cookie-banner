@@ -112,7 +112,7 @@ test('signup without a domain continues into adding a site', async ({ page }) =>
   await openChecklist(page)
   await expect(page.getByRole('heading', { name: 'Get started in three steps' })).toBeVisible()
   await selector.selectOption(siteKey)
-  await expect(selector).toHaveValue(siteKey)
+  await expect(page.getByLabel('Site Name', { exact: true })).toHaveValue('Shop')
   await openChecklist(page)
   await expect(page.getByRole('heading', { name: 'Install Shop' })).toBeVisible()
 

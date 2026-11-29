@@ -35,6 +35,12 @@ Open <http://localhost:8080> to explore the demo or create a workspace, add your
 
 Use **Run doctor** in Studio after signing in, or run `php artisan cookiebanner:doctor` from the project root. Add `--json` for a machine-readable report. The Studio check makes an HTTP request to the embed URL, so the PHP development server needs multiple workers when it serves that URL itself.
 
+## Install and publish changes
+
+Copy the default tag from Studio’s Install checklist or use `install.script_tag` from the onboarding API. Paste it into the page’s `<head>`. The tag stays the same when you publish banner changes. Visitors load the latest configuration on their next page load.
+
+If your site requires Subresource Integrity, open **Advanced installation options** in the checklist or use `install.pinned_script_tag` from the API. After publishing a banner change or whenever the embed runtime changes, replace the entire pinned tag everywhere it is installed. The browser checks the integrity hash against the downloaded script and blocks it if the hash is out of date.
+
 ## Preferences link and withdrawing consent
 
 Copy the preferences link from Studio or from `install.preferences_snippet` in the onboarding API response. Paste it where visitors can find it, such as the footer of any page that loads the embed. The API also returns `install.preferences_note`.

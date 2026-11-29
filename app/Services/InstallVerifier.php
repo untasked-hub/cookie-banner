@@ -19,8 +19,6 @@ class InstallVerifier
 {
     private const BODY_LIMIT = 512 * 1024;
 
-    public function __construct(private readonly EmbedScriptGenerator $scriptGenerator) {}
-
     public function verify(CookieSite $site): array
     {
         $httpStatus = null;
@@ -85,7 +83,7 @@ class InstallVerifier
 
         foreach ($document->getElementsByTagName('script') as $script) {
             $src = trim($script->getAttribute('src'));
-            if (str_ends_with($src, $path)) {
+            if (str_ends_with(parse_url($src, PHP_URL_PATH) ?: '', $path)) {
                 $url = $src;
                 $integrity = $script->getAttribute('integrity');
                 break;
@@ -99,7 +97,8 @@ class InstallVerifier
             || isset($parts['user']) || isset($parts['pass'])
             || ($parts['port'] ?? 443) !== 443
             || ! str_ends_with($parts['path'] ?? '', $path)
-            || isset($parts['query']) || isset($parts['fragment'])) {
+            || isset($parts['fragment'])
+            || (isset($parts['query']) && $parts['query'] !== EmbedScriptGenerator::CURRENT_QUERY)) {
             return ['error', 'Could not parse the embed script URL.', $httpStatus];
         }
 
@@ -121,7 +120,8 @@ class InstallVerifier
         $pattern = <<<'REGEX'
         ~\bvar\s+CONFIG\s*=\s*(\{(?:"(?:[^"\\]++|\\.)*+"|[^"}]++|}(?!\s*;))*+})\s*;~s
         REGEX;
-        preg_match($pattern, $body->read(self::BODY_LIMIT), $match);
+        $bytes = $body->read(self::BODY_LIMIT);
+        preg_match($pattern, $bytes, $match);
         $config = json_decode($match[1] ?? '', true);
 
         if (($config['publicKey'] ?? null) !== $site->public_key
@@ -129,9 +129,8 @@ class InstallVerifier
             return ['config_mismatch', 'The embed script loaded but does not match the published configuration.', $httpStatus];
         }
 
-        $origin = strtolower($parts['scheme']).'://'.strtolower($parts['host']);
-        if ($integrity !== 'sha384-'.$this->scriptGenerator->sriHash($site, $origin)) {
-            return ['stale_snippet', 'Your published snippet is missing or has an outdated integrity hash. Re-copy the embed tag from the studio.', $httpStatus];
+        if ($integrity !== '' && $integrity !== 'sha384-'.base64_encode(hash('sha384', $bytes, true))) {
+            return ['stale_snippet', 'Your pinned snippet has an outdated integrity hash. Replace the tag with the current pinned tag from Studio.', $httpStatus];
         }
 
         return ['snippet_found', 'HTTP '.$httpStatus, $httpStatus];

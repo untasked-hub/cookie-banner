@@ -22,11 +22,12 @@ class PublicConsentController extends Controller
         $site = CookieSite::query()->where('public_key', $publicKey)->firstOrFail();
         $consentUrl = $request->getSchemeAndHttpHost().'/api/consent/'.$site->public_key;
 
-        $js = $this->scriptGenerator->generate($site, $consentUrl);
+        $legacy = $request->getQueryString() !== EmbedScriptGenerator::CURRENT_QUERY;
+        $js = $this->scriptGenerator->generate($site, $consentUrl, $legacy);
 
         return response($js, 200, [
             'Content-Type' => 'application/javascript; charset=utf-8',
-            'Cache-Control' => 'public, max-age=60',
+            'Cache-Control' => $legacy ? 'public, max-age=60' : 'no-cache',
             'X-Content-Type-Options' => 'nosniff',
             'Access-Control-Allow-Origin' => '*',
         ]);

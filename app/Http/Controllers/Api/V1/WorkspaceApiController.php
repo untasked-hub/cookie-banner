@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\RegisterAgentRequest;
 use App\Models\ConsentEvent;
 use App\Models\User;
+use App\Services\EmbedScriptGenerator;
 use App\Services\SiteOnboardingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -189,7 +190,7 @@ class WorkspaceApiController extends Controller
                 'public_key' => $site->public_key,
                 'name' => $site->name,
                 'domain' => $site->domain,
-                'script_url' => $origin.'/embed/'.$site->public_key.'.js',
+                'script_url' => app(EmbedScriptGenerator::class)->scriptUrl($site, $origin),
                 'studio_url' => $origin.'/?site='.$site->public_key,
             ])->all(),
         ]);

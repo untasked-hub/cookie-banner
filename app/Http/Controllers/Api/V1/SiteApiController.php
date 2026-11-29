@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Rules\DomainHost;
 use App\Services\ConsentAnalyticsService;
 use App\Services\ConsentEventExportService;
+use App\Services\EmbedScriptGenerator;
 use App\Services\InstallVerifier;
 use App\Services\SiteOnboardingService;
 use Illuminate\Http\JsonResponse;
@@ -216,7 +217,7 @@ class SiteApiController extends Controller
             'domain' => $site->domain,
             'compliance_mode' => $site->compliance_mode,
             'status' => 'live',
-            'script_url' => $origin.'/embed/'.$site->public_key.'.js',
+            'script_url' => app(EmbedScriptGenerator::class)->scriptUrl($site, $origin),
             'studio_url' => $origin.'/?site='.$site->public_key,
             'created_at' => $site->created_at?->toIso8601String(),
             ...$site->installVerification(),

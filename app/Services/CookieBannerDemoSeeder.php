@@ -16,10 +16,9 @@ class CookieBannerDemoSeeder
             return $demo;
         }
 
-        $demo = CookieSite::query()->create([
+        $demo = CookieSite::query()->firstOrCreate(['public_key' => 'cb_opencore_demo'], [
             'user_id' => null,
             'owner_token' => null,
-            'public_key' => 'cb_opencore_demo',
             'name' => 'OpenCore Docs & SaaS Demo',
             'domain' => 'demo.cookiebanner.dev',
             'compliance_mode' => 'opt_in',
@@ -29,8 +28,8 @@ class CookieBannerDemoSeeder
             'heading' => 'Your privacy choices matter',
             'message' => 'We use strictly necessary cookies to operate this service and optional analytics cookies to understand aggregate usage. No personal data is sold.',
             'accept_all_label' => 'Accept all',
-            'reject_all_label' => 'Reject non-essential',
-            'customize_label' => 'Customize',
+            'reject_all_label' => 'Reject optional',
+            'customize_label' => 'Customize preferences',
             'save_preferences_label' => 'Save preferences',
             'privacy_policy_url' => 'https://example.com/privacy',
             'show_reject_all' => true,
@@ -43,6 +42,10 @@ class CookieBannerDemoSeeder
             'is_demo' => true,
             'consent_version' => 1,
         ]);
+
+        if (! $demo->wasRecentlyCreated) {
+            return $demo;
+        }
 
         $now = Carbon::now();
         $samples = [

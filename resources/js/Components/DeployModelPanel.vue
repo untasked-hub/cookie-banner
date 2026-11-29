@@ -1,23 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Check, Cloud, Code2, Copy, Download, Server, Terminal } from 'lucide-vue-next'
-import type { CookieSiteData } from '../types/cookiebanner'
+import type { CookieSiteData, InstallDetails } from '../types/cookiebanner'
 
 const props = defineProps<{
   site: CookieSiteData
+  install: InstallDetails
 }>()
 
 const mode = ref<'saas' | 'selfhost'>('saas')
-const origin = ref('https://cookiebanner.untasked.run')
 const copiedKey = ref<string | null>(null)
-
-onMounted(() => {
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    origin.value = window.location.origin
-  }
-})
-
-const embedTag = computed(() => `<script src="${origin.value}/embed/${props.site.public_key}.js" defer><\/script>`)
 
 const blockingExample = computed(
   () => `<!-- Hold third-party scripts until visitor consents -->
@@ -98,14 +90,14 @@ async function copyText(id: string, text: string) {
             <button
               type="button"
               class="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
-              @click="copyText('embed', embedTag)"
+              @click="copyText('embed', props.install.script_tag)"
             >
               <Check v-if="copiedKey === 'embed'" class="h-3 w-3 text-emerald-600" />
               <Copy v-else class="h-3 w-3" />
               {{ copiedKey === 'embed' ? 'Copied' : 'Copy tag' }}
             </button>
           </div>
-          <pre class="overflow-x-auto rounded-xl bg-zinc-950 p-3.5 text-xs text-emerald-300 font-mono">{{ embedTag }}</pre>
+          <pre class="overflow-x-auto rounded-xl bg-zinc-950 p-3.5 text-xs text-emerald-300 font-mono">{{ props.install.script_tag }}</pre>
         </div>
 
         <div class="space-y-2">

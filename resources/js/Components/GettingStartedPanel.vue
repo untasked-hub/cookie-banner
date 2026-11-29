@@ -21,13 +21,15 @@ const emit = defineEmits<{
 
 const copied = ref<string | null>(null)
 
-const siteReady = computed(() => props.isAuthenticated && !props.isDemoSite)
+const siteReady = computed(() => !props.isDemoSite)
 
 const steps = computed(() => [
   {
     key: 'account',
-    title: 'Create your workspace',
-    detail: 'Email and password only — an agent can also POST /api/v1/register.',
+    title: siteReady.value ? 'Save your workspace (optional)' : 'Create your workspace',
+    detail: siteReady.value
+      ? 'Create an account to keep access to this site across browsers.'
+      : 'Email and password only — an agent can also POST /api/v1/register.',
     done: props.isAuthenticated,
   },
   {
@@ -144,7 +146,15 @@ async function copy(id: string, text: string) {
       </div>
       <p v-if="copyError" role="alert" class="text-xs text-rose-700">Clipboard unavailable. Select and copy the code manually.</p>
       <pre class="overflow-x-auto rounded-xl bg-slate-950 p-3 text-[11px] font-mono text-emerald-300">{{ install.script_tag }}</pre>
-      <p class="text-xs text-slate-600">{{ install.upgrade_note }}</p>
+      <p class="text-xs text-slate-600">Published banner changes load automatically with this tag.</p>
+      <details class="workspace-disclosure">
+        <summary>Advanced installation options</summary>
+        <p class="my-2 text-xs text-slate-600">{{ install.upgrade_note }}</p>
+        <button type="button" class="mb-2 text-xs font-semibold underline" @click="copy('pinned', install.pinned_script_tag)">
+          {{ copied === 'pinned' ? 'Copied pinned tag' : 'Copy integrity-pinned tag' }}
+        </button>
+        <pre class="overflow-x-auto rounded-xl bg-slate-950 p-3 text-[11px] font-mono text-emerald-300">{{ install.pinned_script_tag }}</pre>
+      </details>
 
       <div class="flex items-center justify-between gap-2">
         <div>

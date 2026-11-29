@@ -47,6 +47,7 @@ export interface SiteSummaryItem {
 export interface InstallDetails {
   script_url: string
   script_tag: string
+  pinned_script_tag: string
   sri_hash: string
   upgrade_note: string
   consent_endpoint: string

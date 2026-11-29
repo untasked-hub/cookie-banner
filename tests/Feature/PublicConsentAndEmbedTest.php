@@ -9,23 +9,40 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
 
-test('the install tag pins the exact bytes served by the embed route', function () {
+test('the default tag stays stable while the advanced tag pins the current bytes', function () {
     $site = CookieSite::factory()->create();
     $origin = 'https://studio.example.test';
-    $url = "$origin/embed/{$site->public_key}.js";
+    $url = "$origin/embed/{$site->public_key}.js?v=2";
     $generator = app(EmbedScriptGenerator::class);
     $script = $generator->generate($site, "$origin/api/consent/{$site->public_key}");
     $hash = base64_encode(hash('sha384', $script, true));
     $install = app(SiteOnboardingService::class)->installDetails($site, $origin);
 
-    expect($this->get($url)->assertOk()->getContent())->toBe($script)
+    expect($this->get($url)->assertOk()->assertHeader('Cache-Control', 'no-cache, private')->getContent())->toBe($script)
         ->and($generator->sriHash($site, $origin.'/'))->toBe($hash)
         ->and($install['sri_hash'])->toBe($hash)
-        ->and($install['script_tag'])->toBe('<script src="'.$url.'" integrity="sha384-'.$hash.'" crossorigin="anonymous" defer></script>');
+        ->and($install['script_tag'])->toBe('<script src="'.$url.'" defer></script>')
+        ->and($install['pinned_script_tag'])->toBe('<script src="'.$url.'" integrity="sha384-'.$hash.'" crossorigin="anonymous" defer></script>');
 
-    $site->increment('consent_version');
+    $site->applyBannerConfig(['heading' => 'New published copy']);
 
-    expect($generator->sriHash($site, $origin))->not->toBe($hash);
+    $updated = app(SiteOnboardingService::class)->installDetails($site, $origin);
+    expect($updated['script_tag'])->toBe($install['script_tag'])
+        ->and($updated['sri_hash'])->not->toBe($hash);
+    $this->get($url)->assertSee('New published copy');
+});
+
+test('the original embed URL preserves bytes for existing integrity tags', function () {
+    $site = new CookieSite(['public_key' => 'cb_legacy_fixture', 'heading' => 'Legacy fixture']);
+    $runtime = app(EmbedScriptGenerator::class)->generate(
+        $site,
+        'https://studio.example.test/api/consent/cb_legacy_fixture',
+        legacy: true,
+    );
+
+    expect(hash('sha384', $runtime))->toBe(
+        '133810e11432485c4c2d9ec0a337131a19d9371e5170963b097c3eb5feac82e3300338568446e8a2915758dcee4af8be'
+    );
 });
 
 test('public embed script serves executable javascript with site config and headers', function () {

@@ -68,18 +68,7 @@ function updateRetention(event: Event) {
       </div>
     </div>
 
-    <div class="grid gap-4 sm:grid-cols-4">
-      <div>
-        <label for="config-compliance_mode" class="block text-xs font-medium text-slate-700 mb-1">Compliance Mode</label>
-        <select
-          id="config-compliance_mode" v-model="form.compliance_mode"
-          class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
-        >
-          <option value="opt_in">Opt-in (GDPR / ePrivacy)</option>
-          <option value="opt_out">Opt-out (CCPA / CPRA)</option>
-          <option value="notice_only">Notice Only</option>
-        </select>
-      </div>
+    <div class="grid gap-4 sm:grid-cols-3">
       <div>
         <label for="config-position" class="block text-xs font-medium text-slate-700 mb-1">Position</label>
         <select
@@ -161,58 +150,75 @@ function updateRetention(event: Event) {
           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
-      <div>
-        <label for="config-consent_expiry_days" class="block text-xs font-medium text-slate-700 mb-1">Consent Expiry (days)</label>
-        <input
-          v-model.number="form.consent_expiry_days"
-          type="number"
-          min="1"
-          max="730"
-          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
+    </div>
+
+    <details class="workspace-disclosure">
+      <summary>Advanced settings</summary>
+      <div class="mt-3 space-y-3">
+        <div>
+          <label for="config-compliance_mode" class="block text-xs font-medium text-slate-700 mb-1">Compliance Mode</label>
+          <select
+            id="config-compliance_mode" v-model="form.compliance_mode"
+            class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
+          >
+            <option value="opt_in">Opt-in (GDPR / ePrivacy)</option>
+            <option value="opt_out">Opt-out (CCPA / CPRA)</option>
+            <option value="notice_only">Notice Only</option>
+          </select>
+        </div>
+        <div>
+          <label for="config-consent_expiry_days" class="block text-xs font-medium text-slate-700 mb-1">Consent Expiry (days)</label>
+          <input
+            id="config-consent_expiry_days" v-model.number="form.consent_expiry_days"
+            type="number"
+            min="1"
+            max="730"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div>
+          <label for="config-consent_log_retention_days" class="block text-xs font-medium text-slate-700 mb-1">Consent log retention (days)</label>
+          <input
+            id="config-consent_log_retention_days"
+            :value="form.consent_log_retention_days"
+            type="number"
+            min="1"
+            max="3650"
+            placeholder="Keep forever"
+            aria-describedby="consent-log-retention-help"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            @input="updateRetention"
+          />
+          <p id="consent-log-retention-help" class="mt-1 text-xs text-slate-500">
+            Leave blank to keep forever. How long to keep consent records. Applies to consent events only; banner snapshots linked to kept events are retained.
+          </p>
+        </div>
+
+        <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 rounded-xl bg-slate-50 border border-slate-200 p-4">
+          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="form.show_reject_all" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
+            Show Reject All button
+          </label>
+          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="form.show_close_button" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
+            Show Close (dismiss) button
+          </label>
+          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="form.respect_gpc" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
+            Respect Global Privacy Control (GPC)
+          </label>
+          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="form.respect_dnt" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
+            Respect Do Not Track (DNT)
+          </label>
+          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="form.auto_block_scripts" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
+            Auto-block tagged scripts until consent
+          </label>
+        </div>
       </div>
-    </div>
-
-    <div>
-      <label for="config-consent_log_retention_days" class="block text-xs font-medium text-slate-700 mb-1">Consent log retention (days)</label>
-      <input
-        id="config-consent_log_retention_days"
-        :value="form.consent_log_retention_days"
-        type="number"
-        min="1"
-        max="3650"
-        placeholder="Keep forever"
-        aria-describedby="consent-log-retention-help"
-        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        @input="updateRetention"
-      />
-      <p id="consent-log-retention-help" class="mt-1 text-xs text-slate-500">
-        Leave blank to keep forever. How long to keep consent records. Applies to consent events only; banner snapshots linked to kept events are retained.
-      </p>
-    </div>
-
-    <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 rounded-xl bg-slate-50 border border-slate-200 p-4">
-      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-        <input v-model="form.show_reject_all" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-        Show Reject All button
-      </label>
-      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-        <input v-model="form.show_close_button" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-        Show Close (dismiss) button
-      </label>
-      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-        <input v-model="form.respect_gpc" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-        Respect Global Privacy Control (GPC)
-      </label>
-      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-        <input v-model="form.respect_dnt" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-        Respect Do Not Track (DNT)
-      </label>
-      <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-        <input v-model="form.auto_block_scripts" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
-        Auto-block tagged scripts until consent
-      </label>
-    </div>
+    </details>
 
     <div>
       <div class="flex items-center justify-between mb-2">

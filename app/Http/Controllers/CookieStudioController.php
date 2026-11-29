@@ -12,6 +12,7 @@ use App\Services\ConsentAnalyticsService;
 use App\Services\ConsentEventExportService;
 use App\Services\ConsentLogRetentionService;
 use App\Services\CookieBannerDemoSeeder;
+use App\Services\EmbedScriptGenerator;
 use App\Services\InstallVerifier;
 use App\Services\SelfHostDoctor;
 use App\Services\SiteOnboardingService;
@@ -61,6 +62,7 @@ class CookieStudioController extends Controller
                 'compliance_mode' => $site->compliance_mode,
                 'is_demo' => $site->is_demo,
             ])->values()->all(),
+            'previewRuntime' => fn () => app(EmbedScriptGenerator::class)->preview(),
             'activeSite' => $activeSite->toArray(),
             'retention' => $retention->historySummary($activeSite),
             'snapshots' => $activeSite->snapshots()->orderByDesc('version')->limit(50)->get()
@@ -184,7 +186,7 @@ class CookieStudioController extends Controller
             'schema' => 'cookiebanner/v1',
             'license' => 'MIT',
             'self_host' => [
-                'embed_script_path' => "/embed/{$cookieSite->public_key}.js",
+                'embed_script_path' => app(EmbedScriptGenerator::class)->scriptUrl($cookieSite, ''),
                 'consent_endpoint' => "/api/consent/{$cookieSite->public_key}",
             ],
             'config' => $cookieSite->toEmbedConfig(),
