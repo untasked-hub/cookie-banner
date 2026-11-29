@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { Head, router, usePage } from '@inertiajs/vue3'
 import { BarChart3, CircleAlert, CircleCheck, CircleX, Code2, Cookie, LogIn, LogOut, Plus, ShieldCheck, SlidersHorizontal, Trash2, UserPlus } from 'lucide-vue-next'
+import AgentQuickstart from '../Components/AgentQuickstart.vue'
 import BannerPreview from '../Components/BannerPreview.vue'
 import AnalyticsPanel from '../Components/AnalyticsPanel.vue'
 import DeployModelPanel from '../Components/DeployModelPanel.vue'
@@ -380,6 +381,9 @@ async function handleSimulateConsent(
         </div>
 
         <div class="site-actions flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <a href="#agent-quickstart" class="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-emerald-100 underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+            Agent Quickstart
+          </a>
           <select
             :value="activeSite.public_key"
             aria-label="Active site"
@@ -650,6 +654,7 @@ async function handleSimulateConsent(
           />
         </div>
       </div>
+      <AgentQuickstart :api-docs-url="apiDocsUrl" />
     </main>
 
     <dialog class="draft-preview" ref="previewDialog" aria-label="Draft preview" @close="returnToEditor">
