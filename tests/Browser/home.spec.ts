@@ -47,20 +47,18 @@ test('home loads with styling and a clean console', async ({ page }) => {
   expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([])
 })
 
-test('the homepage Quickstart is keyboard accessible and copies the registration request', async ({ page, context }) => {
+test('the footer Quickstart link is keyboard accessible and copies the registration request', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/')
   const origin = new URL(page.url()).origin
 
-  await page.keyboard.press('Tab')
-  await expect(page.getByText('Skip to workspace navigation')).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('link', { name: 'Agent Quickstart', exact: true })).toBeFocused()
+  const link = page.getByRole('contentinfo').getByRole('link', { name: 'Agent Quickstart', exact: true })
+  await link.focus()
+  await expect(link).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(origin + '/#agent-quickstart')
+  await expect(page).toHaveURL(origin + '/docs/agent-quickstart')
 
   const quickstart = page.getByRole('region', { name: 'Agent Quickstart' })
-  await expect(quickstart).toBeFocused()
   await quickstart.getByRole('button', { name: 'Copy request' }).press('Enter')
   await expect(quickstart.locator('[aria-live=polite]')).toHaveText('Registration request copied.')
 
@@ -68,6 +66,32 @@ test('the homepage Quickstart is keyboard accessible and copies the registration
   expect(request).toBe(await quickstart.locator('pre').first().innerText())
   expect(request).toContain(origin + '/api/v1/register')
   expect(request).toContain('"email":"agent@example.com","domain":"www.example.com"')
+})
+
+test('public docs load directly and from the footer on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/')
+  const footer = page.getByRole('contentinfo')
+  await expect(footer.getByRole('link', { name: 'Open-source repository on GitHub' }))
+    .toHaveAttribute('href', 'https://github.com/untasked-hub/cookie-banner')
+  await expect(page.getByRole('region', { name: 'Agent Quickstart' })).toHaveCount(0)
+
+  for (const [title, path] of [
+    ['API Reference', '/docs/api'],
+    ['Agent Quickstart', '/docs/agent-quickstart'],
+  ]) {
+    await footer.getByRole('link', { name: title, exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(path + '$'))
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+
+    expect((await page.goto(path))?.status()).toBe(200)
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+  }
+
+  const machineDocs = await page.request.get('/api/v1')
+  expect(machineDocs.ok()).toBe(true)
+  expect(await machineDocs.json()).toMatchObject({ service: 'CookieBanner Studio API', version: 'v1' })
 })
 
 test('the embed restores consent before enabling marked scripts on reload', async ({ page }) => {

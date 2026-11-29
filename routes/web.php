@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/', [CookieStudioController::class, 'index'])->name('home');
+Route::inertia('/docs/agent-quickstart', 'Docs/AgentQuickstart')->name('docs.agent-quickstart');
+Route::inertia('/docs/api', 'Docs/ApiReference')->name('docs.api');
 Route::get('/doctor', [CookieStudioController::class, 'doctor'])
     ->middleware(['auth', 'throttle:30,1'])
     ->name('doctor.report');

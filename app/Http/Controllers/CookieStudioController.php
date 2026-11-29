@@ -85,7 +85,6 @@ class CookieStudioController extends Controller
             'install' => $this->onboarding->installDetails($activeSite, $request->getSchemeAndHttpHost()),
             'verification' => $activeSite->installVerification(),
             'nextSteps' => $this->onboarding->nextSteps($activeSite, $request->getSchemeAndHttpHost()),
-            'apiDocsUrl' => url('/api/v1'),
         ]);
     }
 

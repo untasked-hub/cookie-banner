@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, CheckCircle2, Copy, Globe, Rocket, Terminal, UserPlus, X } from 'lucide-vue-next'
+import { Check, CheckCircle2, Copy, Globe, Rocket, UserPlus, X } from 'lucide-vue-next'
 import type { InstallDetails } from '../types/cookiebanner'
 
 const props = defineProps<{
@@ -10,7 +10,6 @@ const props = defineProps<{
   domain: string
   install: InstallDetails
   nextSteps: string[]
-  apiDocsUrl: string
 }>()
 
 const emit = defineEmits<{
@@ -29,7 +28,7 @@ const steps = computed(() => [
     title: siteReady.value ? 'Save your workspace (optional)' : 'Create your workspace',
     detail: siteReady.value
       ? 'Create an account to keep access to this site across browsers.'
-      : 'Email and password only — an agent can also POST /api/v1/register.',
+      : 'Enter your email and choose a password.',
     done: props.isAuthenticated,
   },
   {
@@ -176,37 +175,11 @@ async function copy(id: string, text: string) {
 
 
 
-      <details class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-        <summary class="cursor-pointer text-[11px] font-semibold text-slate-700">
-          Building with an agent? Use the JSON API instead of the browser
-        </summary>
-        <ol class="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-600">
-          <li>
-            <span class="font-semibold text-slate-800">1.</span>
-            <code class="rounded bg-white px-1 py-0.5 font-mono text-[10.5px] text-emerald-700">POST /api/v1/register</code>
-            with <code class="font-mono">{ "email": "…", "domain": "…" }</code> → returns a workspace token plus the finished script tag.
-          </li>
-          <li>
-            <span class="font-semibold text-slate-800">2.</span>
-            <code class="rounded bg-white px-1 py-0.5 font-mono text-[10.5px] text-emerald-700">POST /api/v1/sites</code>
-            with a bearer token to add more sites — only <code class="font-mono">domain</code> is required.
-          </li>
-          <li>
-            <span class="font-semibold text-slate-800">3.</span>
-            <code class="rounded bg-white px-1 py-0.5 font-mono text-[10.5px] text-emerald-700">PATCH /api/v1/sites/{public_key}</code>
-            for copy/colours/categories, or read consent counts from
-            <code class="font-mono">/analytics</code>.
-          </li>
-        </ol>
-        <a
-          :href="apiDocsUrl"
-          target="_blank"
-          rel="noreferrer"
-          class="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
-        >
-          <Terminal class="h-3 w-3" /> Open machine-readable API guide
-        </a>
-      </details>
+      <p class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-600">
+        Automating setup? See the
+        <a href="/docs/agent-quickstart" class="font-semibold text-emerald-800 underline">Agent Quickstart</a>
+        and <a href="/docs/api" class="font-semibold text-emerald-800 underline">API Reference</a>.
+      </p>
 
       <ul v-if="nextSteps.length" class="mt-1 space-y-1 pl-4 text-[11px] leading-relaxed text-slate-500">
         <li v-for="step in nextSteps" :key="step" class="list-disc">{{ step }}</li>

@@ -191,9 +191,9 @@ const submitCreateSite = () => {
       </div>
 
       <p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
-        Automating this? Skip the browser entirely with the
-        <a href="/api/v1" target="_blank" rel="noreferrer" class="font-semibold text-emerald-700 hover:underline">JSON API</a>
-        — <code class="font-mono">POST /api/v1/register</code> with an email and a domain returns a token and a finished script tag.
+        Automating setup? See the
+        <a href="/docs/agent-quickstart" class="font-semibold text-emerald-700 hover:underline">Agent Quickstart</a>
+        and <a href="/docs/api" class="font-semibold text-emerald-700 hover:underline">API Reference</a>.
       </p>
     </div>
   </dialog>

@@ -194,7 +194,6 @@ test('browser signup with a domain lands on a ready studio with the embed tag', 
             ->where('install.script_url', fn (string $url) => str_contains($url, '/embed/'.$site->public_key.'.js'))
             ->where('install.script_tag', fn (string $tag) => str_contains($tag, '<script'))
             ->has('nextSteps')
-            ->has('apiDocsUrl')
         );
 });
 

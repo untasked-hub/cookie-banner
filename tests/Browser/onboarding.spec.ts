@@ -67,8 +67,9 @@ test('signup with a domain produces a ready-to-install banner', async ({ page })
   // ...and the checklist turns into install instructions for that site.
   await expect(page.getByRole('heading', { name: 'Install Docs' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Get started in three steps' })).toHaveCount(0)
-  await page.getByText('Building with an agent?', { exact: false }).click()
-  await expect(page.getByRole('link', { name: /API guide/i })).toBeVisible()
+  const checklist = page.getByRole('main')
+  await expect(checklist.getByRole('link', { name: 'Agent Quickstart' })).toHaveAttribute('href', '/docs/agent-quickstart')
+  await expect(checklist.getByRole('link', { name: 'API Reference' })).toHaveAttribute('href', '/docs/api')
   await expect(page.getByRole('button', { name: 'Sign Out' })).toBeVisible()
 
   expect(pageErrors, `page errors: ${pageErrors.join('; ')}`).toEqual([])
